@@ -138,7 +138,7 @@ export class CameraStreamManager {
 
   private startAudio(): void {
     try {
-      const result = createAudioEncoder(44100, 2, 128000, (frame: AacFrame) => {
+      const result: string = createAudioEncoder(44100, 2, 128000, (frame: AacFrame) => {
         this.onAudioFrame(frame);
       });
       if (result === 'ok') {

@@ -7,7 +7,8 @@
 #include "napi/native_api.h"
 #include "multimedia/player_framework/native_avcodec_audioencoder.h"
 #include "multimedia/player_framework/native_avcodec_base.h"
-#include "multimedia/player_framework/native_avbuffer.h"
+#include "multimedia/player_framework/native_avmemory.h"
+#include "multimedia/player_framework/native_avbuffer_info.h"
 #include "multimedia/player_framework/native_avformat.h"
 #include "ohaudio/native_audiocapturer.h"
 #include "ohaudio/native_audiostreambuilder.h"
@@ -57,6 +58,7 @@ private:
     // Pending encoder input buffer (filled when PCM is available)
     std::mutex inputMutex_;
     int32_t pendingInputIndex_ = -1;
+    OH_AVMemory* pendingInputMemory_ = nullptr;
 
     int32_t sampleRate_ = 44100;
     int32_t channelCount_ = 2;
@@ -79,10 +81,11 @@ private:
     // --- Encoder callbacks (AVCodec) ---
     static void onError(OH_AVCodec* codec, int32_t errorCode, void* userData);
     static void onStreamChanged(OH_AVCodec* codec, OH_AVFormat* format, void* userData);
-    static void onNeedInputBuffer(OH_AVCodec* codec, uint32_t index, OH_AVBuffer* buffer, void* userData);
-    static void onNewOutputBuffer(OH_AVCodec* codec, uint32_t index, OH_AVBuffer* buffer, void* userData);
+    static void onNeedInputData(OH_AVCodec* codec, uint32_t index, OH_AVMemory* data, void* userData);
+    static void onNewOutputData(OH_AVCodec* codec, uint32_t index, OH_AVMemory* data,
+                                OH_AVCodecBufferAttr* attr, void* userData);
 
-    void handleOutputBuffer(uint32_t index, OH_AVBuffer* buffer);
+    void handleOutputData(uint32_t index, OH_AVMemory* data, OH_AVCodecBufferAttr* attr);
     static void callJsCallback(napi_env env, napi_value jsCb, void* context, void* data);
 
     void clearPcmAccum();

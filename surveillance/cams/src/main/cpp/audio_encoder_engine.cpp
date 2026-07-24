@@ -61,10 +61,10 @@ std::string AudioEncoderEngine::create(int sampleRate, int channelCount, int bit
     OH_AVCodecAsyncCallback cb = {
         &AudioEncoderEngine::onError,
         &AudioEncoderEngine::onStreamChanged,
-        &AudioEncoderEngine::onNeedInputBuffer,
-        &AudioEncoderEngine::onNewOutputBuffer
+        &AudioEncoderEngine::onNeedInputData,
+        &AudioEncoderEngine::onNewOutputData
     };
-    ret = OH_AudioEncoder_RegisterCallback(encoder_, cb, this);
+    ret = OH_AudioEncoder_SetCallback(encoder_, cb, this);
     if (ret != AV_ERR_OK) {
         LOGE("Failed to register audio encoder callback: %{public}d", ret);
         OH_AudioEncoder_Destroy(encoder_);
@@ -93,10 +93,10 @@ std::string AudioEncoderEngine::create(int sampleRate, int channelCount, int bit
 
     OH_AudioStreamBuilder_SetSamplingRate(streamBuilder_, sampleRate_);
     OH_AudioStreamBuilder_SetChannelLayout(streamBuilder_,
-        channelCount_ == 2 ? CHANNEL_LAYOUT_STEREO : CHANNEL_LAYOUT_MONO);
+        channelCount_ == 2 ? CH_LAYOUT_STEREO : CH_LAYOUT_MONO);
     OH_AudioStreamBuilder_SetSampleFormat(streamBuilder_, AUDIOSTREAM_SAMPLE_S16LE);
     OH_AudioStreamBuilder_SetEncodingType(streamBuilder_, AUDIOSTREAM_ENCODING_TYPE_RAW);
-    OH_AudioStreamBuilder_SetSourceType(streamBuilder_, AUDIOSTREAM_SOURCE_TYPE_MIC);
+    OH_AudioStreamBuilder_SetCapturerInfo(streamBuilder_, AUDIOSTREAM_SOURCE_TYPE_MIC);
     OH_AudioCapturer_Callbacks callbacks;
     callbacks.OH_AudioCapturer_OnReadData = &AudioEncoderEngine::onReadData;
     callbacks.OH_AudioCapturer_OnStreamEvent = nullptr;
@@ -157,12 +157,12 @@ void AudioEncoderEngine::stop()
         OH_AudioCapturer_Stop(capturer_);
     }
     if (encoder_ != nullptr) {
-        OH_AudioEncoder_NotifyEndOfStream(encoder_);
         OH_AudioEncoder_Stop(encoder_);
     }
     clearPcmAccum();
     std::lock_guard<std::mutex> lock(inputMutex_);
     pendingInputIndex_ = -1;
+    pendingInputMemory_ = nullptr;
     LOGI("Audio encoder + capturer stopped");
 }
 
@@ -236,17 +236,19 @@ int32_t AudioEncoderEngine::onReadData(OH_AudioCapturer* capturer, void* userDat
 }
 
 // ---- Encoder: framework asks for input ----
-void AudioEncoderEngine::onNeedInputBuffer(OH_AVCodec* codec, uint32_t index, OH_AVBuffer* buffer, void* userData)
+void AudioEncoderEngine::onNeedInputData(OH_AVCodec* codec, uint32_t index, OH_AVMemory* data, void* userData)
 {
     auto* self = static_cast<AudioEncoderEngine*>(userData);
     if (self == nullptr) {
-        OH_AudioEncoder_PushInputBuffer(codec, index);
+        OH_AVCodecBufferAttr emptyAttr = {0, 0, 0, AVCODEC_BUFFER_FLAGS_EOS};
+        OH_AudioEncoder_PushInputData(codec, index, emptyAttr);
         return;
     }
     // Remember the input slot; actual feeding happens when PCM is available.
     {
         std::lock_guard<std::mutex> lock(self->inputMutex_);
         self->pendingInputIndex_ = static_cast<int32_t>(index);
+        self->pendingInputMemory_ = data;
     }
     self->tryFeedInput();
 }
@@ -258,21 +260,19 @@ void AudioEncoderEngine::tryFeedInput()
     if (encoder_ == nullptr) return;
 
     uint32_t index;
+    OH_AVMemory* mem;
     {
         std::lock_guard<std::mutex> inLock(inputMutex_);
         if (pendingInputIndex_ < 0) return;
         index = static_cast<uint32_t>(pendingInputIndex_);
+        mem = pendingInputMemory_;
     }
 
-    OH_AVBuffer* buffer = nullptr;
-    int32_t ret = OH_AudioEncoder_GetInputBuffer(encoder_, index, &buffer);
-    if (ret != AV_ERR_OK || buffer == nullptr) {
-        LOGW("tryFeedInput: GetInputBuffer failed: %{public}d", ret);
-        return;
-    }
-    uint8_t* dst = OH_AVBuffer_GetAddr(buffer);
+    if (mem == nullptr) return;
+    uint8_t* dst = OH_AVMemory_GetAddr(mem);
     if (dst == nullptr) return;
 
+    OH_AVCodecBufferAttr attr;
     {
         std::lock_guard<std::mutex> pcmLock(pcmMutex_);
         if (static_cast<int32_t>(pcmAccum_.size()) < frameBytes_) {
@@ -281,24 +281,23 @@ void AudioEncoderEngine::tryFeedInput()
         memcpy(dst, pcmAccum_.data(), frameBytes_);
         pcmAccum_.erase(pcmAccum_.begin(), pcmAccum_.begin() + frameBytes_);
 
-        OH_AVCodecBufferAttr attr;
         attr.size = frameBytes_;
         attr.offset = 0;
         attr.pts = (static_cast<int64_t>(totalSamplesEncoded_) * 1000000) / sampleRate_; // microseconds
         attr.flags = AVCODEC_BUFFER_FLAGS_NONE;
         totalSamplesEncoded_ += AAC_FRAME_SAMPLES;
-        OH_AVBuffer_SetBufferAttr(buffer, &attr);
     }
 
-    ret = OH_AudioEncoder_PushInputBuffer(encoder_, index);
+    int32_t ret = OH_AudioEncoder_PushInputData(encoder_, index, attr);
     if (ret != AV_ERR_OK) {
-        LOGE("tryFeedInput: PushInputBuffer failed: %{public}d", ret);
+        LOGE("tryFeedInput: PushInputData failed: %{public}d", ret);
     }
 
     {
         std::lock_guard<std::mutex> inLock(inputMutex_);
         if (pendingInputIndex_ == static_cast<int32_t>(index)) {
             pendingInputIndex_ = -1;
+            pendingInputMemory_ = nullptr;
         }
     }
 }
@@ -313,54 +312,52 @@ void AudioEncoderEngine::onError(OH_AVCodec* codec, int32_t errorCode, void* use
     LOGE("Audio encoder error: %{public}d", errorCode);
 }
 
-void AudioEncoderEngine::onNewOutputBuffer(OH_AVCodec* codec, uint32_t index, OH_AVBuffer* buffer, void* userData)
+void AudioEncoderEngine::onNewOutputData(OH_AVCodec* codec, uint32_t index, OH_AVMemory* data,
+                                         OH_AVCodecBufferAttr* attr, void* userData)
 {
     auto* self = static_cast<AudioEncoderEngine*>(userData);
-    if (self == nullptr || !self->running_) {
-        OH_AudioEncoder_FreeOutputBuffer(codec, index);
+    if (self == nullptr || !self->running_ || attr == nullptr) {
+        OH_AudioEncoder_FreeOutputData(codec, index);
         return;
     }
-    self->handleOutputBuffer(index, buffer);
+    self->handleOutputData(index, data, attr);
 }
 
-void AudioEncoderEngine::handleOutputBuffer(uint32_t index, OH_AVBuffer* buffer)
+void AudioEncoderEngine::handleOutputData(uint32_t index, OH_AVMemory* data, OH_AVCodecBufferAttr* attr)
 {
-    OH_AVCodecBufferAttr attr;
-    int32_t ret = OH_AVBuffer_GetBufferAttr(buffer, &attr);
-    if (ret != AV_ERR_OK) {
-        LOGE("handleOutputBuffer: GetBufferAttr failed: %{public}d", ret);
-        OH_AudioEncoder_FreeOutputBuffer(encoder_, index);
+    if (data == nullptr || attr->size <= 0) {
+        OH_AudioEncoder_FreeOutputData(encoder_, index);
         return;
     }
 
-    uint8_t* addr = OH_AVBuffer_GetAddr(buffer);
-    if (addr == nullptr || attr.size <= 0) {
-        OH_AudioEncoder_FreeOutputBuffer(encoder_, index);
+    uint8_t* addr = OH_AVMemory_GetAddr(data);
+    if (addr == nullptr) {
+        OH_AudioEncoder_FreeOutputData(encoder_, index);
         return;
     }
 
     // The first output carrying CODEC_DATA is the AudioSpecificConfig (2 bytes for AAC-LC).
-    bool isConfig = (attr.flags & AVCODEC_BUFFER_FLAGS_CODEC_DATA) != 0;
+    bool isConfig = (attr->flags & AVCODEC_BUFFER_FLAGS_CODEC_DATA) != 0;
 
     static int outCount = 0;
     if (outCount < 3 || (outCount % 50) == 0) {
         LOGI("Audio out: count=%{public}d size=%{public}d pts=%{public}lld isConfig=%{public}d",
-             outCount, attr.size, (long long)attr.pts, isConfig ? 1 : 0);
+             outCount, attr->size, (long long)attr->pts, isConfig ? 1 : 0);
     }
     outCount++;
 
     if (tsfn_ != nullptr) {
         auto* cbData = new AacCallbackData();
-        cbData->data = new uint8_t[attr.size];
-        memcpy(cbData->data, addr, attr.size);
-        cbData->size = attr.size;
-        cbData->pts = attr.pts;
+        cbData->data = new uint8_t[attr->size];
+        memcpy(cbData->data, addr, attr->size);
+        cbData->size = attr->size;
+        cbData->pts = attr->pts;
         cbData->isConfig = isConfig;
 
         napi_call_threadsafe_function(tsfn_, cbData, napi_tsfn_nonblocking);
     }
 
-    OH_AudioEncoder_FreeOutputBuffer(encoder_, index);
+    OH_AudioEncoder_FreeOutputData(encoder_, index);
 }
 
 void AudioEncoderEngine::callJsCallback(napi_env env, napi_value jsCb, void* context, void* data)
