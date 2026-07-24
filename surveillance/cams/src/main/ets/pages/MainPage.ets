@@ -9,7 +9,9 @@ import { NvrColors, getColors, AppearanceThemeState } from '../theme/NvrTheme';
 import { NvrMainTopBar, NvrBottomBar, CameraHomeScreen, PlaybackFullscreenScreen, CameraActionOverlay } from '../components/NvrShellComponents';
 import { DeviceManageTopBar, AddCameraLandingScreen, AddCameraFormScreen, AddCameraVerificationScreen, ManufacturerPickerScreen } from '../components/DeviceManageComponents';
 import { BrowseScreen } from '../components/BrowseScreen';
-import { ActivityStreamScreen, SnapshotScreen, SettingsHomeScreen } from '../components/NvrSecondaryScreens';
+import { ActivityStreamScreen } from '../components/ActivityStreamScreen';
+import { SnapshotScreen } from '../components/SnapshotScreen';
+import { SettingsHomeScreen } from '../components/SettingsHomeScreen';
 import { RecordingPreviewDialog, DeleteSnapshotConfirmDialog, ConfirmActionDialog, SetPinDialog, FeedbackDialog } from '../components/NvrDialogComponents';
 import { NvrUiState, copyUiState } from '../viewmodel/NvrUiState';
 

@@ -5,78 +5,16 @@ import { common } from '@kit.AbilityKit';
 import { pasteboard, BusinessError } from '@kit.BasicServicesKit';
 import { promptAction, window } from '@kit.ArkUI';
 import { PrefStore } from '../utils/PrefStore';
-
-function showToast(message: string): void {
-  try {
-    promptAction.openToast({ message });
-  } catch (e) {
-    console.error(`showToast failed: ${(e as Error).message}`);
-  }
-}
-
-interface ResolutionOption {
-  key: string;
-  labelKey: string;
-  width: number;
-  height: number;
-  baseBitrate: number;
-}
-
-interface QualityOption {
-  key: string;
-  labelKey: string;
-  multiplier: number;
-}
-
-const RESOLUTION_OPTIONS: ResolutionOption[] = [
-  { key: '480p', labelKey: 'ipcam_resolution_480p', width: 640, height: 480, baseBitrate: 1_200_000 },
-  { key: '720p', labelKey: 'ipcam_resolution_720p', width: 1280, height: 720, baseBitrate: 2_500_000 },
-  { key: '1080p', labelKey: 'ipcam_resolution_1080p', width: 1920, height: 1080, baseBitrate: 4_500_000 },
-];
-
-const QUALITY_OPTIONS: QualityOption[] = [
-  { key: 'low', labelKey: 'ipcam_quality_low', multiplier: 0.6 },
-  { key: 'balanced', labelKey: 'ipcam_quality_balanced', multiplier: 1.0 },
-  { key: 'high', labelKey: 'ipcam_quality_high', multiplier: 1.6 },
-];
-
-const FPS_OPTIONS: number[] = [15, 24, 30];
-
-interface ThemeOptionItem {
-  value: string;
-  label: string;
-}
-
-interface SnapshotGroup {
-  label: string;
-  items: RecordingFile[];
-}
-
-function formatDateGroupLabel(timestamp: number, context: common.Context): string {
-  const date = new Date(timestamp);
-  const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const yesterdayStart = new Date(todayStart.getTime() - 86400000);
-  const dateStart = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  if (dateStart.getTime() === todayStart.getTime()) return context.resourceManager.getStringByNameSync('date_today');
-  if (dateStart.getTime() === yesterdayStart.getTime()) return context.resourceManager.getStringByNameSync('date_yesterday');
-  return context.resourceManager.getStringByNameSync('date_format_long').replace('%d', String(date.getFullYear())).replace('%d', String(date.getMonth() + 1)).replace('%d', String(date.getDate()));
-}
-
-function groupSnapshotsByDate(snapshots: RecordingFile[], context: common.Context): SnapshotGroup[] {
-  const groups: SnapshotGroup[] = [];
-  for (const s of snapshots) {
-    const ts = s.startTime ?? 0;
-    const label = ts > 0 ? formatDateGroupLabel(ts, context) : context.resourceManager.getStringByNameSync('date_unknown');
-    let group = groups.find(g => g.label === label);
-    if (!group) {
-      group = { label, items: [] };
-      groups.push(group);
-    }
-    group.items.push(s);
-  }
-  return groups;
-}
+import {
+  showToast,
+  RESOLUTION_OPTIONS,
+  QUALITY_OPTIONS,
+  FPS_OPTIONS,
+  ResolutionOption,
+  QualityOption,
+  SnapshotGroup,
+  groupSnapshotsByDate,
+} from './NvrStreamShared';
 
 @Component
 export struct ActivityStreamScreen {
@@ -720,6 +658,35 @@ export struct ActivityStreamScreen {
         .backgroundColor(this.surfaceVariantColor)
         .borderRadius(16)
       }
+
+      // Streaming toggle
+      Row() {
+        Text(this.isStreaming ? '推流中' : '未推流')
+          .fontSize(14)
+          .fontColor(this.isStreaming ? this.accentColor : this.onSurfaceVariantColor)
+          .fontWeight(FontWeight.Medium)
+          .layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: this.isStreaming })
+          .selectedColor(this.accentColor)
+          .onChange((on: boolean) => {
+            if (on) {
+              if (this.selectedStreamTool === 'rtmp' && this.streamManager) {
+                this.streamManager.setStreamMode('rtmp');
+                this.streamManager.setRtmpConfig(
+                  this.rtmpUrlInput, this.rtmpStreamKeyInput,
+                  this.rtmpUsernameInput, this.rtmpPasswordInput,
+                );
+              }
+              this.streamManager?.startStream();
+            } else {
+              this.streamManager?.stopStream();
+            }
+          })
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.SpaceBetween)
+      .alignItems(VerticalAlign.Center)
+      .margin({ top: 20 })
     }
     .width('100%')
     .padding({ left: 20, right: 20, top: 8, bottom: 24 })
@@ -727,7 +694,11 @@ export struct ActivityStreamScreen {
 
   build(): void {
     if (this.isFullscreen) {
-      Stack() {
+      // Fullscreen = full-width video + a bottom control bar. The right end of the bar
+      // holds 切换 / 设置 / 退出全屏 (exit is the rightmost), mirroring the order of the
+      // non-fullscreen page (where 切换/设置 sit in the right toolbar and the fullscreen
+      // toggle is the rightmost icon on the bottom bar).
+      Stack({ alignContent: Alignment.Bottom }) {
         XComponent({
           id: 'rtspCameraPreviewFullscreen',
           type: XComponentType.SURFACE,
@@ -747,108 +718,88 @@ export struct ActivityStreamScreen {
               });
             }
           })
-          .width(this.getFullscreenVideoWidth())
-          .height(this.getFullscreenVideoHeight())
-
-        if (this.fullscreenControlsVisible) {
-          Row() {
-            Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.chevron_left'))
-                .fontSize(22)
-                .fontColor(['#FFFFFF'])
-                .onClick(() => this.exitFullscreen())
-              Text(this.selectedStreamTool === 'rtmp'
-                ? $r('app.string.rtmp_stream_to_server')
-                : $r('app.string.phone_rtsp_stream'))
-                .fontSize(16)
-                .fontColor('#FFFFFF')
-                .fontWeight(FontWeight.Bold)
-            }
-            .layoutWeight(1)
-
-            Row({ space: 5 }) {
-              Circle({ width: 6, height: 6 })
-                .fill(this.isStreaming ? this.accentColor : this.onSurfaceVariantColor)
-              Text(this.isStreaming ? '推流中' : '待推流')
-                .fontSize(12)
-                .fontColor('#CCCCCC')
-            }
-          }
           .width('100%')
-          .justifyContent(FlexAlign.SpaceBetween)
-          .alignItems(VerticalAlign.Center)
-          .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-          .linearGradient({
-            direction: GradientDirection.Bottom,
-            colors: [['#AA000000', 0.0], ['#00000000', 1.0]]
-          })
-          .align(Alignment.TopStart)
-        }
+          .height('100%')
 
         if (this.fullscreenControlsVisible) {
-          Row() {
-            SymbolGlyph(this.isStreaming ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
-              .fontSize(28)
-              .fontColor(['#FFFFFF'])
-              .onClick(() => {
-                if (this.isStreaming) {
-                  this.streamManager?.stopStream();
-                } else {
-                  if (this.selectedStreamTool === 'rtmp' && this.streamManager) {
-                    this.streamManager.setStreamMode('rtmp');
-                    this.streamManager.setRtmpConfig(
-                      this.rtmpUrlInput, this.rtmpStreamKeyInput,
-                      this.rtmpUsernameInput, this.rtmpPasswordInput,
-                    );
-                  }
-                  this.streamManager?.startStream();
-                }
-              })
-
-            SymbolGlyph(this.isMuted ? $r('sys.symbol.speaker_slash') : $r('sys.symbol.speaker_wave_2'))
-              .fontSize(24)
-              .fontColor(['#FFFFFF'])
-              .margin({ left: 16 })
-              .opacity(this.isStreaming ? 1 : 0.4)
-              .enabled(this.isStreaming)
-              .onClick(() => {
-                this.isMuted = !this.isMuted;
-                this.streamManager?.setAudioMuted(this.isMuted);
-              })
-
+          Column() {
             Blank().layoutWeight(1)
-
-            if (this.isStreaming) {
-              Row({ space: 6 }) {
-                Text(this.currentOutputText())
-                  .fontSize(11)
-                  .fontColor('#CCCCCC')
-                Text(this.elapsedText)
-                  .fontSize(11)
-                  .fontColor('#CCCCCC')
-              }
-            }
-
-            Row({ space: 16 }) {
-              SymbolGlyph($r('sys.symbol.slider_horizontal_3'))
+            Row() {
+              // Preview play/pause (controls the camera preview, disabled while streaming).
+              SymbolGlyph(this.isPreviewRunning ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
+                .fontSize(26)
+                .fontColor(['#FFFFFF'])
+                .opacity(this.isStreaming ? 0.4 : 1)
+                .enabled(!this.isStreaming)
+                .onClick(() => {
+                  if (!this.streamManager) return;
+                  if (this.isPreviewRunning) {
+                    this.streamManager.pausePreview();
+                  } else {
+                    this.streamManager.resumePreview();
+                  }
+                })
+              SymbolGlyph(this.isMuted ? $r('sys.symbol.speaker_slash') : $r('sys.symbol.speaker_wave_2'))
                 .fontSize(22)
                 .fontColor(['#FFFFFF'])
+                .margin({ left: 12 })
+                .opacity(this.isStreaming ? 1 : 0.4)
+                .enabled(this.isStreaming)
+                .onClick(() => {
+                  this.isMuted = !this.isMuted;
+                  this.streamManager?.setAudioMuted(this.isMuted);
+                })
+              Blank().layoutWeight(1)
+              if (this.isStreaming) {
+                Row({ space: 6 }) {
+                  Text(this.currentOutputText())
+                    .fontSize(11)
+                    .fontColor('#CCCCCC')
+                  Text(this.elapsedText)
+                    .fontSize(11)
+                    .fontColor('#CCCCCC')
+                }
+                .margin({ right: 12 })
+              }
+              // Right group: 切换 → 设置 → 退出全屏 (exit is rightmost).
+              SymbolGlyph($r('sys.symbol.switch_camera'))
+                .fontSize(22)
+                .fontColor(['#FFFFFF'])
+                .margin({ right: 16 })
+                .onClick(() => {
+                  if (this.streamManager) {
+                    this.streamManager.switchCamera().then(() => {
+                      this.useFrontCamera = this.streamManager!.isFrontCamera();
+                      this.torchSupported = this.streamManager!.hasTorchSupport();
+                      this.torchOn = this.streamManager!.isTorchOn();
+                      this.zoomRange = this.streamManager!.getZoomRange();
+                      this.zoomRatio = this.streamManager!.getZoomRatio();
+                    }).catch((e: Error) => {
+                      console.error(`switchCamera failed: ${e.message}`);
+                      this.useFrontCamera = this.streamManager!.isFrontCamera();
+                    });
+                  }
+                })
+              SymbolGlyph($r('sys.symbol.line_3_horizontal'))
+                .fontSize(22)
+                .fontColor(['#FFFFFF'])
+                .margin({ right: 16 })
                 .onClick(() => { this.settingsSheetVisible = true; })
               SymbolGlyph($r('sys.symbol.arrow_up_left_and_arrow_down_right'))
                 .fontSize(22)
                 .fontColor(['#FFFFFF'])
                 .onClick(() => this.exitFullscreen())
             }
+            .width('100%')
+            .padding({ left: 14, right: 14, top: 8, bottom: 10 })
+            .alignItems(VerticalAlign.Center)
           }
           .width('100%')
-          .justifyContent(FlexAlign.SpaceBetween)
-          .alignItems(VerticalAlign.Center)
-          .padding({ left: 16, right: 16, top: 10, bottom: 14 })
+          .height('100%')
           .linearGradient({
             direction: GradientDirection.Top,
-            colors: [['#AA000000', 0.0], ['#00000000', 1.0]]
+            colors: [['#BB000000', 0.0], ['#00000000', 0.45], ['#00000000', 1.0]]
           })
-          .align(Alignment.BottomStart)
         }
       }
       .width('100%')
@@ -862,49 +813,16 @@ export struct ActivityStreamScreen {
         this.fullscreenControlsVisible = !this.fullscreenControlsVisible;
         this.resetFullscreenControlsTimer();
       })
+      .bindSheet($$this.settingsSheetVisible, this.StreamSettingsSheet(), {
+        height: '70%',
+        dragBar: true,
+        backgroundColor: this.bgColor,
+        onDisappear: () => {},
+      })
     } else {
       Column() {
         // === Dark camera area ===
         Column() {
-          // Title + status row
-          Row() {
-            Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.video_fill'))
-                .fontSize(16)
-                .fontColor([this.accentColor])
-              Text(this.selectedStreamTool === 'rtmp'
-                ? $r('app.string.rtmp_stream_to_server')
-                : $r('app.string.phone_rtsp_stream'))
-                .fontSize(16)
-                .fontColor('#FFFFFF')
-                .fontWeight(FontWeight.Bold)
-              if (this.isStreaming) {
-                Text('推流中')
-                  .fontSize(11)
-                  .fontColor('#FFFFFF')
-                  .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                  .backgroundColor(this.accentColor)
-                  .borderRadius(999)
-              }
-            }
-            .layoutWeight(1)
-            if (this.isStreaming) {
-              Text(this.currentOutputText() + ' · ' + this.currentBitrateText())
-                .fontSize(11)
-                .fontColor('#999999')
-                .maxLines(1)
-            } else if (this.statusText !== '') {
-              Text(this.statusText)
-                .fontSize(11)
-                .fontColor('#999999')
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-            }
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-          .padding({ left: 16, right: 16, top: 14, bottom: 10 })
-
           // Video row: preview + right-side buttons
           Row() {
             // Stack: video + bottom overlay
@@ -959,37 +877,10 @@ export struct ActivityStreamScreen {
                       this.streamManager?.setAudioMuted(this.isMuted);
                     })
                   Blank().layoutWeight(1)
-                  Row({ space: 5 }) {
-                    Circle({ width: 7, height: 7 })
-                      .fill(this.isStreaming ? this.accentColor : '#555555')
-                    Text(this.isStreaming ? ('延迟 ~0.5s') : (this.statusText || '待推流'))
-                      .fontSize(12)
-                      .fontColor('#CCCCCC')
-                  }
-                  Blank().layoutWeight(1)
-                  Row({ space: 6 }) {
-                    Text(this.isStreaming ? '推流中' : '未推流')
-                      .fontSize(11)
-                      .fontColor(this.isStreaming ? this.accentColor : '#888888')
-                    Toggle({ type: ToggleType.Switch, isOn: this.isStreaming })
-                      .selectedColor(this.accentColor)
-                      .width(44)
-                      .height(24)
-                      .onChange((on: boolean) => {
-                        if (on) {
-                          if (this.selectedStreamTool === 'rtmp' && this.streamManager) {
-                            this.streamManager.setStreamMode('rtmp');
-                            this.streamManager.setRtmpConfig(
-                              this.rtmpUrlInput, this.rtmpStreamKeyInput,
-                              this.rtmpUsernameInput, this.rtmpPasswordInput,
-                            );
-                          }
-                          this.streamManager?.startStream();
-                        } else {
-                          this.streamManager?.stopStream();
-                        }
-                      })
-                  }
+                  SymbolGlyph($r('sys.symbol.arrow_up_left_and_arrow_down_right'))
+                    .fontSize(22)
+                    .fontColor(['#FFFFFF'])
+                    .onClick(() => this.enterFullscreen())
                 }
                 .width('100%')
                 .padding({ left: 14, right: 10, top: 8, bottom: 10 })
@@ -1035,38 +926,7 @@ export struct ActivityStreamScreen {
               })
 
               Column({ space: 4 }) {
-                Text(this.videoAspectIs169 ? '4:3' : '16:9')
-                  .fontSize(11)
-                  .fontColor('#FFFFFF')
-                  .fontWeight(FontWeight.Bold)
-                  .borderWidth(1)
-                  .borderColor('#AAAAAA')
-                  .padding({ left: 4, right: 4, top: 2, bottom: 2 })
-                  .borderRadius(4)
-                Text('比例')
-                  .fontSize(10)
-                  .fontColor('#BBBBBB')
-              }
-              .width('100%')
-              .alignItems(HorizontalAlign.Center)
-              .padding({ top: 14, bottom: 14 })
-              .onClick(() => { this.videoAspectIs169 = !this.videoAspectIs169; })
-
-              Column({ space: 4 }) {
-                SymbolGlyph($r('sys.symbol.arrow_up_left_and_arrow_down_right'))
-                  .fontSize(22)
-                  .fontColor(['#FFFFFF'])
-                Text('全屏')
-                  .fontSize(10)
-                  .fontColor('#BBBBBB')
-              }
-              .width('100%')
-              .alignItems(HorizontalAlign.Center)
-              .padding({ top: 14, bottom: 14 })
-              .onClick(() => this.enterFullscreen())
-
-              Column({ space: 4 }) {
-                SymbolGlyph($r('sys.symbol.slider_horizontal_3'))
+                SymbolGlyph($r('sys.symbol.line_3_horizontal'))
                   .fontSize(22)
                   .fontColor(['#FFFFFF'])
                 Text('设置')
@@ -1087,7 +947,8 @@ export struct ActivityStreamScreen {
         .backgroundColor('#000000')
         .width('100%')
 
-        // === Person detection card ===
+        // === Person detection card (hidden) ===
+        if (false) {
         Column() {
           Row() {
             Text($r('app.string.person_detection'))
@@ -1277,7 +1138,10 @@ export struct ActivityStreamScreen {
         .width('100%')
         .padding({ left: 18, right: 18, top: 0, bottom: 100 })
         .backgroundColor(this.bgColor)
+        }
       }
+      .width('100%')
+      .height('100%')
       .bindSheet($$this.settingsSheetVisible, this.StreamSettingsSheet(), {
         height: '70%',
         dragBar: true,
@@ -1285,489 +1149,5 @@ export struct ActivityStreamScreen {
         onDisappear: () => {},
       })
     }
-  }
-}
-
-@Component
-export struct SnapshotScreen {
-  @Prop snapshots: RecordingFile[] = [];
-  bgColor: string = '#F7F8FA';
-  surfaceColor: string = '#FFFFFF';
-  onSurfaceColor: string = '#1B1B1D';
-  onSurfaceVariantColor: string = '#6B6F76';
-  accentColor: string = '#20B486';
-  onPrimaryColor: string = '#FFFFFF';
-  onOpenSnapshot: (file: RecordingFile) => void = () => {};
-  onDeleteSnapshot: (file: RecordingFile) => void = () => {};
-  onShareSnapshot: (file: RecordingFile) => void = () => {};
-  onViewMore: () => void = () => {};
-
-  build(): void {
-    Scroll() {
-      Column() {
-        if (this.snapshots.length === 0) {
-          Column() {
-            Stack() {
-              Circle({ width: 180, height: 180 })
-                .fill('#1A3A3A')
-
-              Column() {
-                Row() {
-                  Column()
-                    .width(52)
-                    .height(40)
-                    .borderRadius(6)
-                    .border({ width: 2, color: '#6B8A7A' })
-                    .backgroundColor(Color.Transparent)
-                    .position({ x: 0, y: 8 })
-
-                  Column()
-                    .width(52)
-                    .height(40)
-                    .borderRadius(6)
-                    .border({ width: 2, color: this.accentColor })
-                    .backgroundColor(Color.Transparent)
-                    .position({ x: 16, y: 0 })
-                }
-                .width(68)
-                .height(48)
-
-                Row() {
-                  Circle({ width: 8, height: 8 })
-                    .fill(this.accentColor)
-                    .margin({ right: 6 })
-
-                  Column()
-                    .width(16)
-                    .height(10)
-                    .backgroundColor(this.accentColor)
-                    .borderRadius({ topLeft: 0, topRight: 0, bottomLeft: 5, bottomRight: 5 })
-                }
-                .margin({ top: -2 })
-              }
-            }
-            .width(180)
-            .height(180)
-
-            Text($r('app.string.tab_snapshots'))
-              .fontSize(24)
-              .fontColor(this.onSurfaceColor)
-              .fontWeight(FontWeight.Bold)
-              .margin({ top: 28 })
-
-            Text($r('app.string.no_snapshots_hint'))
-              .fontSize(14)
-              .fontColor(this.onSurfaceVariantColor)
-              .textAlign(TextAlign.Center)
-              .margin({ top: 10, left: 32, right: 32 })
-
-            Text($r('app.string.no_snapshots_action'))
-              .fontSize(16)
-              .fontColor(this.onPrimaryColor)
-              .fontWeight(FontWeight.Bold)
-              .textAlign(TextAlign.Center)
-              .padding({ left: 40, right: 40, top: 14, bottom: 14 })
-              .backgroundColor(this.accentColor)
-              .borderRadius(26)
-              .margin({ top: 36 })
-              .width('80%')
-              .onClick(() => this.onViewMore())
-          }
-          .width('100%')
-          .layoutWeight(1)
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
-        } else {
-        ForEach(groupSnapshotsByDate(this.snapshots, getContext(this)), (group: SnapshotGroup) => {
-          Text(group.label)
-            .fontSize(16)
-            .fontColor(this.onSurfaceColor)
-            .fontWeight(FontWeight.Bold)
-            .width('100%')
-            .margin({ top: 16, bottom: 8 })
-
-          ForEach(group.items, (snapshot: RecordingFile) => {
-            Stack({ alignContent: Alignment.BottomEnd }) {
-              Image(`file://${snapshot.filePath}`)
-                .width('100%')
-                .aspectRatio(16 / 9)
-                .borderRadius(14)
-                .objectFit(ImageFit.Cover)
-                .backgroundColor(this.surfaceColor)
-                .onError((err) => {
-                  console.error(`SnapshotScreen Image onError: filePath='${snapshot.filePath}'`);
-                })
-                .onComplete(() => {
-                  console.info(`SnapshotScreen Image onComplete: filePath='${snapshot.filePath}'`);
-                })
-
-              Row() {
-                SymbolGlyph($r('sys.symbol.share'))
-                  .fontSize(18)
-                  .fontColor(['#FFFFFF'])
-                  .margin({ right: 12 })
-                  .onClick(() => this.onShareSnapshot(snapshot))
-                SymbolGlyph($r('sys.symbol.trash_fill'))
-                  .fontSize(18)
-                  .fontColor(['#FFFFFF'])
-                  .onClick(() => this.onDeleteSnapshot(snapshot))
-              }
-              .padding({ right: 12, bottom: 10 })
-            }
-            .width('100%')
-            .borderRadius(14)
-            .margin({ bottom: 12 })
-            .onClick(() => this.onOpenSnapshot(snapshot))
-            .gesture(
-              LongPressGesture()
-                .onAction(() => this.onDeleteSnapshot(snapshot))
-            )
-          }, (snapshot: RecordingFile) => snapshot.filePath)
-        }, (group: SnapshotGroup) => `${group.label}_${group.items.map(i => i.filePath).join(',')}`)
-        }
-      }
-      .width('100%')
-      .padding({ left: 16, top: 12, right: 16, bottom: 100 })
-    }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(this.bgColor)
-  }
-}
-
-@Component
-export struct SettingsHomeScreen {
-  storagePathInput: string = '';
-  recordingQualityInput: string = '1080p';
-  recordingDurationInput: string = '30';
-  appearanceThemeMode: string = 'light';
-  rtmpUrlInput: string = '';
-  rtmpStreamKeyInput: string = '';
-  rtmpUsernameInput: string = '';
-  rtmpPasswordInput: string = '';
-  rtmpAudioEnabled: boolean = true;
-  rtmpAutoStreamEnabled: boolean = false;
-  @Prop bgColor: string = '#F7F8FA';
-  @Prop surfaceColor: string = '#FFFFFF';
-  @Prop surfaceVariantColor: string = '#F0F1F5';
-  @Prop onSurfaceColor: string = '#1B1B1D';
-  @Prop onSurfaceVariantColor: string = '#6B6F76';
-  @Prop accentColor: string = '#20B486';
-  @Prop onPrimaryColor: string = '#FFFFFF';
-  @Prop outlineVariantColor: string = '#E0E2E8';
-  onStoragePathChange: (v: string) => void = () => {};
-  onRecordingQualityChange: (v: string) => void = () => {};
-  onRecordingDurationChange: (v: string) => void = () => {};
-  onThemeModeChange: (v: string) => void = () => {};
-  onRtmpUrlChange: (v: string) => void = () => {};
-  onRtmpStreamKeyChange: (v: string) => void = () => {};
-  onRtmpUsernameChange: (v: string) => void = () => {};
-  onRtmpPasswordChange: (v: string) => void = () => {};
-  onRtmpAudioEnabledChange: (v: boolean) => void = () => {};
-  onRtmpAutoStreamChange: (v: boolean) => void = () => {};
-  onClearRecordings: () => void = () => {};
-  onManageRtmpSettings: () => void = () => {};
-  @State showPassword: boolean = false;
-  @Prop bgPlaybackEnabled: boolean = false;
-  onBgPlaybackChange: (enabled: boolean) => void = () => {};
-  appLockEnabled: boolean = false;
-  onAppLockChange: (enabled: boolean) => void = () => {};
-  onSelectStoragePath: () => void = () => {};
-
-  build(): void {
-    Column() {
-        // Appearance
-        Text($r('app.string.section_appearance'))
-          .fontSize(16)
-          .fontColor(this.onSurfaceVariantColor)
-          .fontWeight(FontWeight.Medium)
-          .margin({ top: 16, bottom: 10 })
-
-        // Theme selector
-        Row() {
-          Text($r('app.string.settings_theme'))
-            .fontSize(16)
-            .fontColor(this.onSurfaceColor)
-            .fontWeight(FontWeight.Bold)
-            .width(46)
-
-          Row({ space: 3 }) {
-            ForEach([
-              { value: 'system', label: getContext(this).resourceManager.getStringByNameSync('theme_system') },
-              { value: 'light', label: getContext(this).resourceManager.getStringByNameSync('theme_light') },
-              { value: 'dark', label: getContext(this).resourceManager.getStringByNameSync('theme_dark') },
-            ], (item: ThemeOptionItem) => {
-              Text(item.label)
-                .fontSize(14)
-                .fontColor(this.onSurfaceColor)
-                .fontWeight(this.appearanceThemeMode === item.value ? FontWeight.Bold : FontWeight.Medium)
-                .layoutWeight(1)
-                .height(34)
-                .textAlign(TextAlign.Center)
-                .backgroundColor(this.appearanceThemeMode === item.value ? this.surfaceColor : Color.Transparent)
-                .borderRadius(10)
-                .onClick(() => this.onThemeModeChange(item.value))
-            })
-          }
-          .layoutWeight(1)
-          .backgroundColor(this.surfaceVariantColor)
-          .borderRadius(12)
-          .padding({ left: 2, right: 2, top: 2, bottom: 2 })
-        }
-        .width('100%')
-        .borderRadius(24)
-        .backgroundColor(this.surfaceColor)
-        .padding({ left: 18, right: 18, top: 16, bottom: 16 })
-
-        // Device options
-        Text($r('app.string.section_device_options'))
-          .fontSize(16)
-          .fontColor(this.onSurfaceVariantColor)
-          .fontWeight(FontWeight.Medium)
-          .margin({ top: 16, bottom: 10 })
-
-        Column() {
-          // Storage path
-          Column() {
-            Text($r('app.string.settings_storage_path'))
-              .fontSize(14)
-              .fontColor(this.onSurfaceColor)
-              .fontWeight(FontWeight.Medium)
-              .width('100%')
-              .textAlign(TextAlign.Start)
-            Row() {
-              Text(this.storagePathInput || $r('app.string.storage_path_hint'))
-                .fontSize(14)
-                .fontColor(this.storagePathInput ? this.onSurfaceColor : this.onSurfaceVariantColor)
-                .layoutWeight(1)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-              Text($r('app.string.action_select'))
-                .fontSize(12)
-                .fontColor(this.accentColor)
-                .fontWeight(FontWeight.Medium)
-            }
-            .width('100%')
-            .borderRadius(12)
-            .border({ width: 1, color: this.outlineVariantColor })
-            .backgroundColor(this.surfaceVariantColor)
-            .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-            .margin({ top: 6 })
-            .onClick(() => this.onSelectStoragePath())
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16, top: 10, bottom: 10 })
-
-          Divider().color(this.outlineVariantColor).margin({ left: 16, right: 16 })
-
-          // Recording quality
-          Column() {
-            Text($r('app.string.settings_recording_quality'))
-              .fontSize(14)
-              .fontColor(this.onSurfaceColor)
-              .fontWeight(FontWeight.Medium)
-              .width('100%')
-              .textAlign(TextAlign.Start)
-            Row({ space: 8 }) {
-              ForEach(['4K', '1080p', '720p', '480p'], (option: string) => {
-                Text(option)
-                  .fontSize(14)
-                  .fontColor(this.recordingQualityInput === option ? this.onPrimaryColor : this.onSurfaceVariantColor)
-                  .fontWeight(this.recordingQualityInput === option ? FontWeight.Medium : FontWeight.Normal)
-                  .layoutWeight(1)
-                  .textAlign(TextAlign.Center)
-                  .padding({ top: 8, bottom: 8 })
-                  .backgroundColor(this.recordingQualityInput === option ? this.accentColor : this.surfaceVariantColor)
-                  .borderRadius(20)
-                  .onClick(() => this.onRecordingQualityChange(option))
-              })
-            }
-            .width('100%')
-            .margin({ top: 8 })
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16, top: 10, bottom: 10 })
-
-          Divider().color(this.outlineVariantColor).margin({ left: 16, right: 16 })
-
-          // Recording duration
-          Column() {
-            Text($r('app.string.settings_recording_duration'))
-              .fontSize(14)
-              .fontColor(this.onSurfaceColor)
-              .fontWeight(FontWeight.Medium)
-              .width('100%')
-              .textAlign(TextAlign.Start)
-            TextInput({ text: this.recordingDurationInput, placeholder: $r('app.string.duration_hint') })
-              .fontSize(14)
-              .fontColor(this.onSurfaceColor)
-              .backgroundColor(Color.Transparent)
-              .type(InputType.Number)
-              .width('100%')
-              .margin({ top: 6 })
-              .onChange((v: string) => this.onRecordingDurationChange(v))
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16, top: 10, bottom: 10 })
-        }
-        .width('100%')
-        .borderRadius(20)
-        .backgroundColor(this.surfaceColor)
-
-        // Background playback toggle
-        Row() {
-          Column() {
-            Text($r('app.string.settings_bg_playback'))
-              .fontSize(16)
-              .fontColor(this.onSurfaceColor)
-              .fontWeight(FontWeight.Medium)
-            Text($r('app.string.settings_bg_playback_desc'))
-              .fontSize(12)
-              .fontColor(this.onSurfaceVariantColor)
-              .margin({ top: 4 })
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-          Toggle({ type: ToggleType.Switch, isOn: this.bgPlaybackEnabled })
-            .onChange((v: boolean) => { this.onBgPlaybackChange(v); })
-        }
-        .width('100%')
-        .borderRadius(20)
-        .backgroundColor(this.surfaceColor)
-        .padding(16)
-        .margin({ top: 10 })
-
-        // RTMP
-        Text($r('app.string.section_rtmp'))
-          .fontSize(16)
-          .fontColor(this.onSurfaceVariantColor)
-          .fontWeight(FontWeight.Medium)
-          .margin({ top: 16, bottom: 10 })
-
-        Column() {
-          this.SettingsTextField($r('app.string.rtmp_server_addr'), $r('app.string.rtmp_server_hint'), this.rtmpUrlInput, this.onRtmpUrlChange, false)
-          Divider().color(this.outlineVariantColor).margin({ left: 16, right: 16 })
-          this.SettingsTextField($r('app.string.rtmp_stream_key'), $r('app.string.rtmp_stream_key_hint'), this.rtmpStreamKeyInput, this.onRtmpStreamKeyChange, false)
-          Divider().color(this.outlineVariantColor).margin({ left: 16, right: 16 })
-          this.SettingsTextField($r('app.string.rtmp_auth_username'), $r('app.string.field_optional'), this.rtmpUsernameInput, this.onRtmpUsernameChange, false)
-          Divider().color(this.outlineVariantColor).margin({ left: 16, right: 16 })
-          this.SettingsTextField($r('app.string.rtmp_auth_password'), $r('app.string.field_optional'), this.rtmpPasswordInput, this.onRtmpPasswordChange, !this.showPassword)
-        }
-        .width('100%')
-        .borderRadius(20)
-        .backgroundColor(this.surfaceColor)
-
-        // Auto stream toggle
-        Row() {
-          Column() {
-            Text($r('app.string.settings_ask_rtmp'))
-              .fontSize(16)
-              .fontColor(this.onSurfaceColor)
-              .fontWeight(FontWeight.Medium)
-            Text($r('app.string.settings_ask_rtmp_desc'))
-              .fontSize(12)
-              .fontColor(this.onSurfaceVariantColor)
-              .margin({ top: 4 })
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-          Toggle({ type: ToggleType.Switch, isOn: this.rtmpAutoStreamEnabled })
-            .onChange((v: boolean) => this.onRtmpAutoStreamChange(v))
-        }
-        .width('100%')
-        .borderRadius(20)
-        .backgroundColor(this.surfaceColor)
-        .padding(16)
-        .margin({ top: 10 })
-
-        // App lock toggle
-        Row() {
-          Column() {
-            Text($r('app.string.settings_app_lock'))
-              .fontSize(16)
-              .fontColor(this.onSurfaceColor)
-              .fontWeight(FontWeight.Medium)
-            Text($r('app.string.settings_app_lock_desc'))
-              .fontSize(12)
-              .fontColor(this.onSurfaceVariantColor)
-              .margin({ top: 4 })
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-          Toggle({ type: ToggleType.Switch, isOn: this.appLockEnabled })
-            .onChange((v: boolean) => this.onAppLockChange(v))
-        }
-        .width('100%')
-        .borderRadius(20)
-        .backgroundColor(this.surfaceColor)
-        .padding(16)
-        .margin({ top: 10 })
-
-        // RTMP settings manager
-        Column() {
-          Text($r('app.string.rtmp_settings_manager'))
-            .fontSize(16)
-            .fontColor(this.onSurfaceColor)
-            .fontWeight(FontWeight.Medium)
-          Text($r('app.string.rtmp_settings_manager_desc'))
-            .fontSize(14)
-            .fontColor(this.onSurfaceVariantColor)
-            .margin({ top: 4 })
-        }
-        .width('100%')
-        .borderRadius(18)
-        .backgroundColor(this.surfaceColor)
-        .padding(16)
-        .margin({ top: 10 })
-        .onClick(() => this.onManageRtmpSettings())
-
-        // Clear recordings
-        Text($r('app.string.clear_recordings'))
-          .fontSize(16)
-          .fontColor('#FFFFFF')
-          .fontWeight(FontWeight.Bold)
-          .width('100%')
-          .textAlign(TextAlign.Center)
-          .padding({ top: 16, bottom: 16 })
-          .backgroundColor('#FF0000')
-          .borderRadius(16)
-          .margin({ top: 16 })
-          .onClick(() => this.onClearRecordings())
-      }
-      .width('100%')
-      .padding({ left: 20, right: 20, bottom: 120 })
-      .backgroundColor(this.bgColor)
-  }
-
-  @Builder
-  SettingsTextField(label: Resource, hint: Resource, value: string, onChange: (v: string) => void, password: boolean) {
-    Column() {
-      Text(label)
-        .fontSize(14)
-        .fontColor(this.onSurfaceColor)
-        .fontWeight(FontWeight.Medium)
-        .width('100%')
-        .textAlign(TextAlign.Start)
-      if (password) {
-        TextInput({ text: value, placeholder: hint })
-          .fontSize(14)
-          .fontColor(this.onSurfaceColor)
-          .type(InputType.Password)
-          .backgroundColor(Color.Transparent)
-          .width('100%')
-          .margin({ top: 6 })
-          .onChange((v: string) => onChange(v))
-      } else {
-        TextInput({ text: value, placeholder: hint })
-          .fontSize(14)
-          .fontColor(this.onSurfaceColor)
-          .backgroundColor(Color.Transparent)
-          .width('100%')
-          .margin({ top: 6 })
-          .onChange((v: string) => onChange(v))
-      }
-    }
-    .width('100%')
-    .padding({ left: 16, right: 16, top: 10, bottom: 10 })
   }
 }
