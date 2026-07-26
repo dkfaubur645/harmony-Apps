@@ -89,8 +89,6 @@ export struct ActivityStreamScreen {
     const context = getContext(this) as common.Context;
     this.streamManager = new CameraStreamManager(context);
     this.streamManager.setStatusCallback((status: StreamStatus) => {
-      console.info(`[MUTE_DBG] statusCallback: isStreaming=${status.isStreaming}, audioMuted=${status.audioMuted}, prevIsMuted=${this.isMuted}`);
-      console.info(`[PD_DBG] statusCallback: personDetected=${status.personDetected}, personEvents=${status.personEvents?.length ?? 0}`);
       this.isStreaming = status.isStreaming;
       this.isPreviewRunning = status.isPreviewRunning;
       this.statusText = status.statusText;
@@ -116,7 +114,6 @@ export struct ActivityStreamScreen {
       console.error(`ActivityStreamScreen loadSavedSettings failed: ${e.message}`);
     });
     console.info(`ActivityStreamScreen aboutToAppear: isAppForeground=${this.isAppForeground}`);
-    console.info(`[MUTE_DBG] aboutToAppear: streamManager created=${this.streamManager !== null}, initial isMuted=${this.isMuted}, isStreaming=${this.isStreaming}`);
   }
 
   aboutToDisappear(): void {
@@ -675,7 +672,6 @@ export struct ActivityStreamScreen {
         Toggle({ type: ToggleType.Switch, isOn: this.isStreaming })
           .selectedColor(this.accentColor)
           .onChange((on: boolean) => {
-            console.info(`[MUTE_DBG] streaming toggle onChange: on=${on}, mode=${this.selectedStreamTool}, mgrNull=${this.streamManager === null}`);
             if (on) {
               if (this.selectedStreamTool === 'rtmp' && this.streamManager) {
                 this.streamManager.setStreamMode('rtmp');
@@ -740,7 +736,6 @@ export struct ActivityStreamScreen {
           .width('100%')
           .height('100%')
           .onClick(() => {
-            console.info(`[MUTE_DBG] fullscreen gesture onClick (toggle controls), controlsVisible=${this.fullscreenControlsVisible}`);
             this.fullscreenControlsVisible = !this.fullscreenControlsVisible;
             this.resetFullscreenControlsTimer();
           })
@@ -757,7 +752,6 @@ export struct ActivityStreamScreen {
                 .fontColor(['#FFFFFF'])
                 .opacity(this.isStreaming ? 0.4 : 1)
                 .onClick(() => {
-                  console.info(`[MUTE_DBG] fullscreen play/pause onClick: isPreviewRunning=${this.isPreviewRunning}`);
                   if (!this.streamManager) return;
                   if (this.isPreviewRunning) {
                     this.streamManager.pausePreview();
@@ -771,10 +765,7 @@ export struct ActivityStreamScreen {
                 .margin({ left: 12 })
                 .opacity(this.isStreaming ? 1 : 0.4)
                 .onClick(() => {
-                  const before = this.isMuted;
-                  console.info(`[MUTE_DBG] fullscreen mute onClick: isStreaming=${this.isStreaming}, mgrNull=${this.streamManager === null}, before=${before}`);
                   this.isMuted = !this.isMuted;
-                  console.info(`[MUTE_DBG] fullscreen mute onClick: after=${this.isMuted}, calling setAudioMuted`);
                   this.streamManager?.setAudioMuted(this.isMuted);
                 })
               Blank().layoutWeight(1)
@@ -886,7 +877,6 @@ export struct ActivityStreamScreen {
                     .fontColor(['#FFFFFF'])
                     .opacity(this.isStreaming ? 0.4 : 1)
                     .onClick(() => {
-                      console.info(`[MUTE_DBG] nonFullscreen play/pause onClick: isStreaming=${this.isStreaming}, isPreviewRunning=${this.isPreviewRunning}, mgrNull=${this.streamManager === null}`);
                       if (!this.streamManager) return;
                       if (this.isPreviewRunning) {
                         this.streamManager.pausePreview();
@@ -900,10 +890,7 @@ export struct ActivityStreamScreen {
                     .margin({ left: 12 })
                     .opacity(this.isStreaming ? 1 : 0.4)
                     .onClick(() => {
-                      const before = this.isMuted;
-                      console.info(`[MUTE_DBG] nonFullscreen mute onClick: isStreaming=${this.isStreaming}, mgrNull=${this.streamManager === null}, before=${before}`);
                       this.isMuted = !this.isMuted;
-                      console.info(`[MUTE_DBG] nonFullscreen mute onClick: after=${this.isMuted}, calling setAudioMuted`);
                       this.streamManager?.setAudioMuted(this.isMuted);
                     })
                   Blank().layoutWeight(1)
@@ -989,7 +976,6 @@ export struct ActivityStreamScreen {
               .layoutWeight(1)
             Toggle({ type: ToggleType.Switch, isOn: this.personDetectionEnabled })
               .onChange((on: boolean) => {
-                console.info(`[PD_DBG] UI toggle onChange: on=${on}, mgrNull=${this.streamManager === null}`);
                 this.personDetectionEnabled = on;
                 this.streamManager?.setPersonDetectionEnabled(on);
                 this.prefStore?.putBoolean('ipcam_person_detection', on);

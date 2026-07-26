@@ -1,6 +1,7 @@
 import { RecordingFile } from '../model/RecordingFile';
 import { common } from '@kit.AbilityKit';
 import { promptAction } from '@kit.ArkUI';
+import { rstr, rstrNum } from '../utils/I18nUtils';
 
 export function showToast(message: string): void {
   try {
@@ -54,16 +55,16 @@ export function formatDateGroupLabel(timestamp: number, context: common.Context)
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const yesterdayStart = new Date(todayStart.getTime() - 86400000);
   const dateStart = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  if (dateStart.getTime() === todayStart.getTime()) return context.resourceManager.getStringByNameSync('date_today');
-  if (dateStart.getTime() === yesterdayStart.getTime()) return context.resourceManager.getStringByNameSync('date_yesterday');
-  return context.resourceManager.getStringByNameSync('date_format_long').replace('%d', String(date.getFullYear())).replace('%d', String(date.getMonth() + 1)).replace('%d', String(date.getDate()));
+  if (dateStart.getTime() === todayStart.getTime()) return rstr(context, 'date_today');
+  if (dateStart.getTime() === yesterdayStart.getTime()) return rstr(context, 'date_yesterday');
+  return rstrNum(context, 'date_format_long', date.getFullYear(), date.getMonth() + 1, date.getDate());
 }
 
 export function groupSnapshotsByDate(snapshots: RecordingFile[], context: common.Context): SnapshotGroup[] {
   const groups: SnapshotGroup[] = [];
   for (const s of snapshots) {
     const ts = s.startTime ?? 0;
-    const label = ts > 0 ? formatDateGroupLabel(ts, context) : context.resourceManager.getStringByNameSync('date_unknown');
+    const label = ts > 0 ? formatDateGroupLabel(ts, context) : rstr(context, 'date_unknown');
     let group = groups.find(g => g.label === label);
     if (!group) {
       group = { label, items: [] };
@@ -88,7 +89,7 @@ export function groupSnapshotsByCameraThenDate(
   snapshots: RecordingFile[],
   context: common.Context
 ): CameraSnapshotGroup[] {
-  const unknownLabel = context.resourceManager.getStringByNameSync('recording_unknown_camera');
+  const unknownLabel = rstr(context, 'recording_unknown_camera');
   // Bucket snapshots by cameraName (first level). We track insertion order via a names
   // array so camera groups stay stable; a Map collects the items per camera without
   // mutating the CameraSnapshotGroup interface with extra fields (ArkTS forbids

@@ -127,13 +127,11 @@ export class CameraStreamManager {
   }
 
   setAudioMuted(muted: boolean): void {
-    console.info(`[MUTE_DBG] CameraStreamManager.setAudioMuted ENTER: muted=${muted}, prev=${this.audioMuted}, encoderReady=${this.audioEncoderReady}, streaming=${this.streaming}`);
     this.audioMuted = muted;
     try {
       setAudioEncoderMuted(muted);
-      console.info(`[MUTE_DBG] CameraStreamManager.setAudioMuted: setAudioEncoderMuted(muted=${muted}) called OK`);
     } catch (e) {
-      console.error(`[MUTE_DBG] CameraStreamManager.setAudioMuted: setAudioEncoderMuted threw: ${(e as Error).message}`);
+      console.error(`setAudioEncoderMuted threw: ${(e as Error).message}`);
     }
     console.info(`${TAG} setAudioMuted: ${muted}`);
   }
@@ -189,33 +187,26 @@ export class CameraStreamManager {
 
   setPersonDetectionEnabled(enabled: boolean): void {
     this.personDetectionEnabled = enabled;
-    console.info(`[PD_DBG] setPersonDetectionEnabled: ${enabled}, streaming=${this.streaming}, imageReceiverNull=${this.imageReceiver === null}, detectorNull=${this.detector === null}`);
+    console.info(`${TAG} setPersonDetectionEnabled: ${enabled}, streaming=${this.streaming}`);
     if (enabled) {
-      this.initDetector().then(() => {
-        console.info(`[PD_DBG] setPersonDetectionEnabled: detector ready, detectorNull=${this.detector === null}`);
-      }).catch((e: Error) => {
-        console.error(`[PD_DBG] setPersonDetectionEnabled: initDetector failed: ${e.message}`);
+      this.initDetector().catch((e: Error) => {
+        console.error(`${TAG} setPersonDetectionEnabled: initDetector failed: ${e.message}`);
       });
     } else {
       this.personDetected = false;
-      this.destroyDetector().then(() => {
-        console.info(`[PD_DBG] setPersonDetectionEnabled: detector destroyed`);
-      });
+      this.destroyDetector();
     }
     this.notifyStatus();
   }
 
   async initDetector(): Promise<void> {
     if (this.detector) {
-      console.info(`[PD_DBG] initDetector: detector already exists`);
       return;
     }
     try {
-      console.info(`[PD_DBG] initDetector: creating ObjectDetector...`);
       this.detector = await objectDetection.ObjectDetector.create();
-      console.info(`[PD_DBG] initDetector: ObjectDetector created, detectorNull=${this.detector === null}`);
     } catch (e) {
-      console.error(`[PD_DBG] initDetector failed: ${(e as Error).message}, stack=${(e as Error).stack}`);
+      console.error(`${TAG} initDetector failed: ${(e as Error).message}`);
       this.detector = null;
     }
   }
@@ -537,9 +528,6 @@ export class CameraStreamManager {
 
         this.imageReceiver.on('imageArrival', () => {
           this.imageArrivalCount++;
-          if (this.imageArrivalCount % 100 === 1) {
-            console.info(`[PD_DBG] imageArrival callback #${this.imageArrivalCount}, detectionEnabled=${this.personDetectionEnabled}, detectorNull=${this.detector === null}`);
-          }
           this.onDetectionFrame();
         });
       } catch (e) {
@@ -918,68 +906,47 @@ export class CameraStreamManager {
 
   private async onDetectionFrame(): Promise<void> {
     if (!this.imageReceiver) {
-      console.warn(`[PD_DBG] onDetectionFrame: imageReceiver is null, abort`);
       return;
     }
 
     const now = Date.now();
-    const throttleOk = (now - this.lastDetectionTimeMs >= this.detectionThrottleMs);
-    const shouldDetect = this.personDetectionEnabled && this.detector !== null && throttleOk;
-
-    // Log the decision at most every ~50 frames to avoid flooding, but always log when
-    // detection is enabled so we can confirm whether frames arrive and why detection may
-    // be skipped (detector null vs throttle).
-    if (this.personDetectionEnabled && (this.imageArrivalCount % 50 === 1 || !shouldDetect)) {
-      console.info(`[PD_DBG] onDetectionFrame #${this.imageArrivalCount}: enabled=${this.personDetectionEnabled}, detectorNull=${this.detector === null}, throttleOk=${throttleOk}, shouldDetect=${shouldDetect}, sinceLastMs=${now - this.lastDetectionTimeMs}`);
-    }
+    const shouldDetect = this.personDetectionEnabled && this.detector !== null &&
+      (now - this.lastDetectionTimeMs >= this.detectionThrottleMs);
 
     if (!shouldDetect) {
+      // Keep draining the receiver so the buffer queue stays alive even when we skip.
       try {
         const imgObj = await this.imageReceiver.readNextImage();
         if (imgObj) {
           imgObj.release();
         }
       } catch (e) {
+        // ignore — frame not ready or already drained
       }
       return;
     }
 
     this.lastDetectionTimeMs = now;
-    console.info(`[PD_DBG] onDetectionFrame: running detection, arrivalCount=${this.imageArrivalCount}`);
-
-    // Helper: the image/detector APIs reject with a BusinessError (code + message).
-    // Normalize it to a readable string; fall back to JSON for anything unexpected.
-    const errStr = (e: object): string => {
-      const be = e as BusinessError;
-      if (be && typeof be.code === 'number') {
-        return `code=${be.code}, msg=${be.message ?? ''}`;
-      }
-      return `raw=${JSON.stringify(e)}`;
-    };
 
     let imgObj: image.Image | null = null;
     let pixelMap: image.PixelMap | null = null;
     try {
       imgObj = await this.imageReceiver.readNextImage();
       if (!imgObj) {
-        console.warn(`[PD_DBG] onDetectionFrame: readNextImage returned null`);
         return;
       }
 
-      // NOTE: although we request ComponentType.JPEG, the camera preview stream delivers
-      // raw YUV_420_SP data (NV12). image.createImageSource()+createPixelMap() tries to
-      // decode it as JPEG and fails with "Decode image header failed". Instead, build the
-      // PixelMap directly from the YUV buffer using srcPixelFormat 8 (YUV_420_SP), handling
-      // rowStride padding (stride may be > width).
+      // Although we request ComponentType.JPEG, the camera preview stream delivers raw
+      // YUV_420_SP (NV12). createImageSource()+createPixelMap() would try JPEG decoding
+      // and fail ("Decode image header failed"), so build the PixelMap directly from the
+      // YUV buffer with srcPixelFormat 8, stripping rowStride padding when present.
       const component = await imgObj.getComponent(image.ComponentType.JPEG);
       if (!component || !component.byteBuffer) {
-        console.warn(`[PD_DBG] onDetectionFrame: no component (componentNull=${component === null})`);
         return;
       }
       const frameW = imgObj.size.width;
       const frameH = imgObj.size.height;
       const rowStride = component.rowStride;
-      console.info(`[PD_DBG] onDetectionFrame: got component, bufSize=${component.byteBuffer.byteLength}, frame=${frameW}x${frameH}, rowStride=${rowStride}`);
 
       // YUV_420_SP needs width*height*1.5 bytes. If rowStride > width, strip the padding
       // row-by-row into a compact buffer before creating the PixelMap.
@@ -1002,28 +969,21 @@ export class CameraStreamManager {
           srcPixelFormat: 8,
         });
       }
-      console.info(`[PD_DBG] onDetectionFrame: pixelMap created from YUV`);
 
       const request: visionBase.Request = {
         inputData: { pixelMap: pixelMap },
       };
 
       if (!this.detector) {
-        console.warn(`[PD_DBG] onDetectionFrame: detector became null before process()`);
         return;
       }
 
-      console.info(`[PD_DBG] onDetectionFrame: calling detector.process()...`);
       const response = await this.detector.process(request);
-      console.info(`[PD_DBG] onDetectionFrame: detector.process() returned`);
-
       const objCount = response?.objects?.length ?? 0;
-      console.info(`[PD_DBG] onDetectionFrame: detection result, objects=${objCount}`);
 
       if (objCount > 0) {
         for (const obj of response.objects) {
           const labels = obj.labels ?? [];
-          console.info(`[PD_DBG] onDetectionFrame: obj labels=${JSON.stringify(labels)}, score=${obj.score}`);
           const isPerson = labels.includes(13) || labels.includes(8) || labels.includes(5);
           if (isPerson) {
             this.onPersonDetected(now, obj.score, obj.boundingBox);
@@ -1032,13 +992,13 @@ export class CameraStreamManager {
         }
       }
     } catch (e) {
-      console.error(`[PD_DBG] onDetectionFrame error: ${errStr(e as object)}`);
+      console.error(`${TAG} onDetectionFrame error: ${(e as BusinessError).code ?? ''} ${(e as Error).message ?? ''}`);
     } finally {
       if (imgObj) {
-        try { imgObj.release(); } catch (e) { console.warn(`[PD_DBG] release imgObj failed: ${errStr(e as object)}`); }
+        try { imgObj.release(); } catch (e) { /* ignore */ }
       }
       if (pixelMap) {
-        try { pixelMap.release(); } catch (e) { console.warn(`[PD_DBG] release pixelMap failed: ${errStr(e as object)}`); }
+        try { pixelMap.release(); } catch (e) { /* ignore */ }
       }
     }
   }
@@ -1242,15 +1202,15 @@ export class CameraStreamManager {
     await this.destroyDetector();
 
     if (this.session) {
-      this.session.release();
+      try { this.session.release(); } catch (e) { /* ignore on release */ }
       this.session = null;
     }
     if (this.cameraInput) {
-      this.cameraInput.close();
+      try { this.cameraInput.close(); } catch (e) { /* ignore on release */ }
       this.cameraInput = null;
     }
     if (this.previewOutput) {
-      this.previewOutput.release();
+      try { this.previewOutput.release(); } catch (e) { /* ignore on release */ }
       this.previewOutput = null;
     }
     if (this.detectionPreviewOutput) {
