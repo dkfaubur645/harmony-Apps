@@ -1,5 +1,5 @@
 import { RecordingFile } from '../model/RecordingFile';
-import { SnapshotGroup, groupSnapshotsByDate } from './NvrStreamShared';
+import { SnapshotGroup, CameraSnapshotGroup, groupSnapshotsByCameraThenDate } from './NvrStreamShared';
 
 @Component
 export struct SnapshotScreen {
@@ -14,6 +14,17 @@ export struct SnapshotScreen {
   onDeleteSnapshot: (file: RecordingFile) => void = () => {};
   onShareSnapshot: (file: RecordingFile) => void = () => {};
   onViewMore: () => void = () => {};
+
+  // Total snapshot count within a camera group (summed across its date sub-groups).
+  // Used inline in the build() below because ArkUI ForEach item generators only allow
+  // UI component syntax, so the count must come from a method call, not a local const.
+  private cameraGroupCount(group: CameraSnapshotGroup): number {
+    let n = 0;
+    for (const dg of group.dateGroups) {
+      n += dg.items.length;
+    }
+    return n;
+  }
 
   build(): void {
     Scroll() {
@@ -91,52 +102,116 @@ export struct SnapshotScreen {
           .justifyContent(FlexAlign.Center)
           .alignItems(HorizontalAlign.Center)
         } else {
-        ForEach(groupSnapshotsByDate(this.snapshots, getContext(this)), (group: SnapshotGroup) => {
-          Text(group.label)
-            .fontSize(16)
-            .fontColor(this.onSurfaceColor)
-            .fontWeight(FontWeight.Bold)
-            .width('100%')
-            .margin({ top: 16, bottom: 8 })
+        ForEach(groupSnapshotsByCameraThenDate(this.snapshots, getContext(this)), (cameraGroup: CameraSnapshotGroup) => {
+          // Level 1 header: camera name + count.
+          Row() {
+            Text(cameraGroup.cameraName)
+              .fontSize(18)
+              .fontColor(this.onSurfaceColor)
+              .fontWeight(FontWeight.Bold)
+              .layoutWeight(1)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(`${this.cameraGroupCount(cameraGroup)}`)
+              .fontSize(13)
+              .fontColor(this.onSurfaceVariantColor)
+              .margin({ left: 8 })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .margin({ top: 18, bottom: 4 })
 
-          ForEach(group.items, (snapshot: RecordingFile) => {
-            Stack({ alignContent: Alignment.BottomEnd }) {
-              Image(`file://${snapshot.filePath}`)
-                .width('100%')
-                .aspectRatio(16 / 9)
-                .borderRadius(14)
-                .objectFit(ImageFit.Cover)
-                .backgroundColor(this.surfaceColor)
-                .onError((err) => {
-                  console.error(`SnapshotScreen Image onError: filePath='${snapshot.filePath}'`);
-                })
-                .onComplete(() => {
-                  console.info(`SnapshotScreen Image onComplete: filePath='${snapshot.filePath}'`);
-                })
+          ForEach(cameraGroup.dateGroups, (dateGroup: SnapshotGroup) => {
+            // Level 2 header: date (smaller / muted to distinguish from the camera header).
+            Text(dateGroup.label)
+              .fontSize(13)
+              .fontColor(this.onSurfaceVariantColor)
+              .fontWeight(FontWeight.Medium)
+              .width('100%')
+              .margin({ top: 10, bottom: 8 })
 
-              Row() {
-                SymbolGlyph($r('sys.symbol.share'))
-                  .fontSize(18)
-                  .fontColor(['#FFFFFF'])
-                  .margin({ right: 12 })
-                  .onClick(() => this.onShareSnapshot(snapshot))
-                SymbolGlyph($r('sys.symbol.trash_fill'))
-                  .fontSize(18)
-                  .fontColor(['#FFFFFF'])
-                  .onClick(() => this.onDeleteSnapshot(snapshot))
-              }
-              .padding({ right: 12, bottom: 10 })
+            // Horizontal swipe list of snapshots for this camera+date. Each card has a fixed
+            // vp size (and the List a matching fixed height): a horizontal List does NOT size
+            // itself from its content, so without an explicit List height the whole row would
+            // collapse to 0 and nothing would render.
+            List({ space: 10 }) {
+              ForEach(dateGroup.items, (snapshot: RecordingFile) => {
+                ListItem() {
+                  Stack({ alignContent: Alignment.Bottom }) {
+                    Image(`file://${snapshot.filePath}`)
+                      .width('100%')
+                      .height('100%')
+                      .borderRadius(14)
+                      .objectFit(ImageFit.Cover)
+                      .backgroundColor(this.surfaceColor)
+                      .onError((err) => {
+                        console.error(`SnapshotScreen Image onError: filePath='${snapshot.filePath}'`);
+                      })
+                      .onComplete(() => {
+                        console.info(`SnapshotScreen Image onComplete: filePath='${snapshot.filePath}'`);
+                      })
+
+                    // Bottom bar: time label (left) + share/delete (right), over a gradient
+                    // scrim so the text/icons stay legible on light-colored snapshots.
+                    Column() {
+                      Blank().layoutWeight(1)
+                      Row() {
+                        if (snapshot.startTime) {
+                          Text(new Date(snapshot.startTime).toLocaleTimeString())
+                            .fontSize(11)
+                            .fontColor('#FFFFFF')
+                            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                            .backgroundColor('#80000000')
+                            .borderRadius(8)
+                        }
+                        Blank().layoutWeight(1)
+                        SymbolGlyph($r('sys.symbol.share'))
+                          .fontSize(18)
+                          .fontColor(['#FFFFFF'])
+                          .margin({ right: 12 })
+                          .onClick(() => this.onShareSnapshot(snapshot))
+                        SymbolGlyph($r('sys.symbol.trash_fill'))
+                          .fontSize(18)
+                          .fontColor(['#FFFFFF'])
+                          .onClick(() => this.onDeleteSnapshot(snapshot))
+                      }
+                      .width('100%')
+                      .padding({ left: 12, right: 12, bottom: 10 })
+                    }
+                    .width('100%')
+                    .height('100%')
+                    .linearGradient({
+                      direction: GradientDirection.Bottom,
+                      colors: [['#00000000', 0.55], ['#99000000', 1.0]]
+                    })
+                    .hitTestBehavior(HitTestMode.Transparent)
+                  }
+                  .width('100%')
+                  .height('100%')
+                  .borderRadius(14)
+                  // clip so the rounded corners apply to ALL children (the Image AND the
+                  // gradient overlay). Without clip, the square gradient Column sits on top
+                  // and covers the bottom corners, so only the top two look rounded.
+                  .clip(true)
+                  .onClick(() => this.onOpenSnapshot(snapshot))
+                  .gesture(
+                    LongPressGesture()
+                      .onAction(() => this.onDeleteSnapshot(snapshot))
+                  )
+                }
+                // Fixed card width in vp; height comes from the List's fixed height below.
+                .width(240)
+              }, (snapshot: RecordingFile) => snapshot.filePath)
             }
+            // Horizontal List needs an explicit height or it collapses to 0.
+            // 240 * 9/16 = 135 matches the 16:9 card ratio.
+            .height(135)
             .width('100%')
-            .borderRadius(14)
-            .margin({ bottom: 12 })
-            .onClick(() => this.onOpenSnapshot(snapshot))
-            .gesture(
-              LongPressGesture()
-                .onAction(() => this.onDeleteSnapshot(snapshot))
-            )
-          }, (snapshot: RecordingFile) => snapshot.filePath)
-        }, (group: SnapshotGroup) => `${group.label}_${group.items.map(i => i.filePath).join(',')}`)
+            .listDirection(Axis.Horizontal)
+            .scrollBar(BarState.Off)
+            .margin({ bottom: 4 })
+          }, (dateGroup: SnapshotGroup) => `${dateGroup.label}_${dateGroup.items.map(i => i.filePath).join(',')}`)
+        }, (cameraGroup: CameraSnapshotGroup) => `${cameraGroup.cameraName}_${cameraGroup.dateGroups.map(g => g.label + ':' + g.items.map(i => i.filePath).join(',')).join('|')}`)
         }
       }
       .width('100%')

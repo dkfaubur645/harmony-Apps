@@ -142,6 +142,8 @@ static napi_value SetAudioEncoderMuted(napi_env env, napi_callback_info info)
     bool muted = false;
     napi_get_value_bool(env, args[0], &muted);
 
+    LOGI("[MUTE_DBG] napi SetAudioEncoderMuted: muted=%{public}d, g_encoderNull=%{public}d",
+         muted ? 1 : 0, g_audioEncoder == nullptr ? 1 : 0);
     if (g_audioEncoder != nullptr) {
         g_audioEncoder->setMuted(muted);
     }

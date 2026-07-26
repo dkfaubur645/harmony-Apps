@@ -127,8 +127,14 @@ export class CameraStreamManager {
   }
 
   setAudioMuted(muted: boolean): void {
+    console.info(`[MUTE_DBG] CameraStreamManager.setAudioMuted ENTER: muted=${muted}, prev=${this.audioMuted}, encoderReady=${this.audioEncoderReady}, streaming=${this.streaming}`);
     this.audioMuted = muted;
-    setAudioEncoderMuted(muted);
+    try {
+      setAudioEncoderMuted(muted);
+      console.info(`[MUTE_DBG] CameraStreamManager.setAudioMuted: setAudioEncoderMuted(muted=${muted}) called OK`);
+    } catch (e) {
+      console.error(`[MUTE_DBG] CameraStreamManager.setAudioMuted: setAudioEncoderMuted threw: ${(e as Error).message}`);
+    }
     console.info(`${TAG} setAudioMuted: ${muted}`);
   }
 
@@ -364,6 +370,7 @@ export class CameraStreamManager {
       await this.session.stop();
       this.previewPaused = true;
       console.info(`${TAG} pausePreview: session stopped (preview frozen)`);
+      this.notifyStatus();
     } catch (e) {
       console.warn(`${TAG} pausePreview failed: ${(e as Error).message}`);
     }
@@ -380,11 +387,13 @@ export class CameraStreamManager {
       await this.session.start();
       this.previewPaused = false;
       console.info(`${TAG} resumePreview: session started (preview live)`);
+      this.notifyStatus();
     } catch (e) {
       console.warn(`${TAG} resumePreview failed, re-initializing preview: ${(e as Error).message}`);
       // Fallback: rebuild the whole preview session.
       await this.restartPreview();
       this.previewPaused = false;
+      this.notifyStatus();
     }
   }
 

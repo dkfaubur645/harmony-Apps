@@ -89,6 +89,7 @@ export struct ActivityStreamScreen {
     const context = getContext(this) as common.Context;
     this.streamManager = new CameraStreamManager(context);
     this.streamManager.setStatusCallback((status: StreamStatus) => {
+      console.info(`[MUTE_DBG] statusCallback: isStreaming=${status.isStreaming}, audioMuted=${status.audioMuted}, prevIsMuted=${this.isMuted}`);
       this.isStreaming = status.isStreaming;
       this.isPreviewRunning = status.isPreviewRunning;
       this.statusText = status.statusText;
@@ -114,6 +115,7 @@ export struct ActivityStreamScreen {
       console.error(`ActivityStreamScreen loadSavedSettings failed: ${e.message}`);
     });
     console.info(`ActivityStreamScreen aboutToAppear: isAppForeground=${this.isAppForeground}`);
+    console.info(`[MUTE_DBG] aboutToAppear: streamManager created=${this.streamManager !== null}, initial isMuted=${this.isMuted}, isStreaming=${this.isStreaming}`);
   }
 
   aboutToDisappear(): void {
@@ -196,10 +198,13 @@ export struct ActivityStreamScreen {
     this.isFullscreen = false;
     this.stopFullscreenControlsTimer();
     this.onFullscreenChange(false);
+    // Activity 流页面本身是竖屏布局，退出全屏必须强制回到竖屏；
+    // 若用 AUTO_ROTATION，设备自动旋转开启时仍会停在横屏，导致竖屏布局
+    // 被横向挤压，并重新出现顶部标题栏与底部菜单栏。
     const context = getContext(this) as common.Context;
     try {
       window.getLastWindow(context).then((win: window.Window) => {
-        win.setPreferredOrientation(window.Orientation.AUTO_ROTATION);
+        win.setPreferredOrientation(window.Orientation.PORTRAIT);
       });
     } catch (e) {
       console.error(`exitFullscreen setOrientation failed: ${(e as Error).message}`);
@@ -211,7 +216,7 @@ export struct ActivityStreamScreen {
     const context = getContext(this) as common.Context;
     try {
       window.getLastWindow(context).then((win: window.Window) => {
-        win.setPreferredOrientation(window.Orientation.AUTO_ROTATION);
+        win.setPreferredOrientation(window.Orientation.PORTRAIT);
       });
     } catch (e) {
       console.error(`restoreOrientation failed: ${(e as Error).message}`);
@@ -669,6 +674,7 @@ export struct ActivityStreamScreen {
         Toggle({ type: ToggleType.Switch, isOn: this.isStreaming })
           .selectedColor(this.accentColor)
           .onChange((on: boolean) => {
+            console.info(`[MUTE_DBG] streaming toggle onChange: on=${on}, mode=${this.selectedStreamTool}, mgrNull=${this.streamManager === null}`);
             if (on) {
               if (this.selectedStreamTool === 'rtmp' && this.streamManager) {
                 this.streamManager.setStreamMode('rtmp');
@@ -694,11 +700,18 @@ export struct ActivityStreamScreen {
 
   build(): void {
     if (this.isFullscreen) {
-      // Fullscreen = full-width video + a bottom control bar. The right end of the bar
-      // holds 切换 / 设置 / 退出全屏 (exit is the rightmost), mirroring the order of the
-      // non-fullscreen page (where 切换/设置 sit in the right toolbar and the fullscreen
-      // toggle is the rightmost icon on the bottom bar).
-      Stack({ alignContent: Alignment.Bottom }) {
+      // Fullscreen layout, following the pattern proven in cameraviewer/LivePage.ets:
+      //   Stack {
+      //     XComponent(SURFACE)          // video, bottom layer
+      //     gesture Column (Default)     // 100%x100%, owns tap-to-toggle-hud
+      //     controls (Transparent)       // visible bar; buttons are hittable, gaps fall
+      //                                   // through to the gesture layer
+      //   }
+      // The SURFACE XComponent does NOT consume touches here because the gesture layer
+      // above it (Default hit-test) takes them first. Controls use Transparent so their
+      // buttons stay clickable while empty areas pass taps down to toggle the HUD.
+      Stack({ alignContent: Alignment.Center }) {
+        // Letterboxed preview, centered on the black Stack background.
         XComponent({
           id: 'rtspCameraPreviewFullscreen',
           type: XComponentType.SURFACE,
@@ -718,20 +731,32 @@ export struct ActivityStreamScreen {
               });
             }
           })
+          .width(this.getFullscreenVideoWidth())
+          .height(this.getFullscreenVideoHeight())
+
+        // Gesture layer: covers the whole screen and owns "tap to toggle controls".
+        Column()
           .width('100%')
           .height('100%')
+          .onClick(() => {
+            console.info(`[MUTE_DBG] fullscreen gesture onClick (toggle controls), controlsVisible=${this.fullscreenControlsVisible}`);
+            this.fullscreenControlsVisible = !this.fullscreenControlsVisible;
+            this.resetFullscreenControlsTimer();
+          })
 
+        // Controls overlay (Transparent): buttons are tappable; empty areas let taps fall
+        // through to the gesture layer to toggle the HUD.
         if (this.fullscreenControlsVisible) {
           Column() {
             Blank().layoutWeight(1)
             Row() {
-              // Preview play/pause (controls the camera preview, disabled while streaming).
+              // Preview play/pause (controls the camera preview).
               SymbolGlyph(this.isPreviewRunning ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
                 .fontSize(26)
                 .fontColor(['#FFFFFF'])
                 .opacity(this.isStreaming ? 0.4 : 1)
-                .enabled(!this.isStreaming)
                 .onClick(() => {
+                  console.info(`[MUTE_DBG] fullscreen play/pause onClick: isPreviewRunning=${this.isPreviewRunning}`);
                   if (!this.streamManager) return;
                   if (this.isPreviewRunning) {
                     this.streamManager.pausePreview();
@@ -744,9 +769,11 @@ export struct ActivityStreamScreen {
                 .fontColor(['#FFFFFF'])
                 .margin({ left: 12 })
                 .opacity(this.isStreaming ? 1 : 0.4)
-                .enabled(this.isStreaming)
                 .onClick(() => {
+                  const before = this.isMuted;
+                  console.info(`[MUTE_DBG] fullscreen mute onClick: isStreaming=${this.isStreaming}, mgrNull=${this.streamManager === null}, before=${before}`);
                   this.isMuted = !this.isMuted;
+                  console.info(`[MUTE_DBG] fullscreen mute onClick: after=${this.isMuted}, calling setAudioMuted`);
                   this.streamManager?.setAudioMuted(this.isMuted);
                 })
               Blank().layoutWeight(1)
@@ -800,6 +827,7 @@ export struct ActivityStreamScreen {
             direction: GradientDirection.Top,
             colors: [['#BB000000', 0.0], ['#00000000', 0.45], ['#00000000', 1.0]]
           })
+          .hitTestBehavior(HitTestMode.Transparent)
         }
       }
       .width('100%')
@@ -808,10 +836,6 @@ export struct ActivityStreamScreen {
       .onAreaChange((_oldValue: Area, newValue: Area) => {
         this.screenWidth = Math.round(newValue.width as number);
         this.screenHeight = Math.round(newValue.height as number);
-      })
-      .onClick(() => {
-        this.fullscreenControlsVisible = !this.fullscreenControlsVisible;
-        this.resetFullscreenControlsTimer();
       })
       .bindSheet($$this.settingsSheetVisible, this.StreamSettingsSheet(), {
         height: '70%',
@@ -825,7 +849,9 @@ export struct ActivityStreamScreen {
         Column() {
           // Video row: preview + right-side buttons
           Row() {
-            // Stack: video + bottom overlay
+            // Stack: video + bottom control overlay. Pattern mirrors cameraviewer/LivePage:
+            // XComponent (SURFACE) on the bottom; a Transparent control overlay on top so its
+            // buttons are hittable while empty areas pass touches through to the surface.
             Stack({ alignContent: Alignment.Bottom }) {
               XComponent({
                 id: 'rtspCameraPreview',
@@ -849,7 +875,8 @@ export struct ActivityStreamScreen {
               .width('100%')
               .height('100%')
 
-              // Bottom gradient overlay + controls
+              // Bottom control overlay (Transparent): buttons are tappable; empty areas let
+              // taps fall through to the XComponent surface below.
               Column() {
                 Blank().layoutWeight(1)
                 Row() {
@@ -857,8 +884,8 @@ export struct ActivityStreamScreen {
                     .fontSize(26)
                     .fontColor(['#FFFFFF'])
                     .opacity(this.isStreaming ? 0.4 : 1)
-                    .enabled(!this.isStreaming)
                     .onClick(() => {
+                      console.info(`[MUTE_DBG] nonFullscreen play/pause onClick: isStreaming=${this.isStreaming}, isPreviewRunning=${this.isPreviewRunning}, mgrNull=${this.streamManager === null}`);
                       if (!this.streamManager) return;
                       if (this.isPreviewRunning) {
                         this.streamManager.pausePreview();
@@ -871,9 +898,11 @@ export struct ActivityStreamScreen {
                     .fontColor(['#FFFFFF'])
                     .margin({ left: 12 })
                     .opacity(this.isStreaming ? 1 : 0.4)
-                    .enabled(this.isStreaming)
                     .onClick(() => {
+                      const before = this.isMuted;
+                      console.info(`[MUTE_DBG] nonFullscreen mute onClick: isStreaming=${this.isStreaming}, mgrNull=${this.streamManager === null}, before=${before}`);
                       this.isMuted = !this.isMuted;
+                      console.info(`[MUTE_DBG] nonFullscreen mute onClick: after=${this.isMuted}, calling setAudioMuted`);
                       this.streamManager?.setAudioMuted(this.isMuted);
                     })
                   Blank().layoutWeight(1)
@@ -892,6 +921,7 @@ export struct ActivityStreamScreen {
                 direction: GradientDirection.Top,
                 colors: [['#BB000000', 0.0], ['#00000000', 0.45], ['#00000000', 1.0]]
               })
+              .hitTestBehavior(HitTestMode.Transparent)
             }
             .layoutWeight(1)
             .aspectRatio(this.videoAspectIs169 ? 16 / 9 : 4 / 3)

@@ -73,3 +73,57 @@ export function groupSnapshotsByDate(snapshots: RecordingFile[], context: common
   }
   return groups;
 }
+
+/**
+ * Two-level snapshot grouping: first by camera (cameraName), then by date within each
+ * camera. The input `snapshots` should already be sorted by startTime descending
+ * (StorageManager.getAllSnapshots sorts this way); the date sub-groups preserve that order.
+ */
+export interface CameraSnapshotGroup {
+  cameraName: string;
+  dateGroups: SnapshotGroup[];
+}
+
+export function groupSnapshotsByCameraThenDate(
+  snapshots: RecordingFile[],
+  context: common.Context
+): CameraSnapshotGroup[] {
+  const unknownLabel = context.resourceManager.getStringByNameSync('recording_unknown_camera');
+  // Bucket snapshots by cameraName (first level). We track insertion order via a names
+  // array so camera groups stay stable; a Map collects the items per camera without
+  // mutating the CameraSnapshotGroup interface with extra fields (ArkTS forbids
+  // intersection types, object-literal types and `delete`).
+  const names: string[] = [];
+  const itemsByName: Map<string, RecordingFile[]> = new Map();
+  for (const s of snapshots) {
+    const name = (s.cameraName && s.cameraName.trim() !== '') ? s.cameraName : unknownLabel;
+    let items = itemsByName.get(name);
+    if (!items) {
+      items = [];
+      itemsByName.set(name, items);
+      names.push(name);
+    }
+    items.push(s);
+  }
+  // Build the result: one CameraSnapshotGroup per camera, with date sub-groups inside.
+  const groups: CameraSnapshotGroup[] = names.map((name: string): CameraSnapshotGroup => {
+    const items = itemsByName.get(name) ?? [];
+    return { cameraName: name, dateGroups: groupSnapshotsByDate(items, context) };
+  });
+  // Sort cameras by their most recent snapshot time (desc).
+  groups.sort((a: CameraSnapshotGroup, b: CameraSnapshotGroup) => {
+    return latestStartTime(b.dateGroups) - latestStartTime(a.dateGroups);
+  });
+  return groups;
+}
+
+function latestStartTime(dateGroups: SnapshotGroup[]): number {
+  let max = 0;
+  for (const g of dateGroups) {
+    for (const item of g.items) {
+      const ts = item.startTime ?? 0;
+      if (ts > max) max = ts;
+    }
+  }
+  return max;
+}
