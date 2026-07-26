@@ -70,7 +70,7 @@ export function parsePlaybackUrl(playbackUrl: string): RtspParsed {
     if (schemeIdx < 0) return { host: '', port: '', username: '', password: '', path: 'stream1' };
     const afterScheme = playbackUrl.substring(schemeIdx + 3);
     const authority = afterScheme.split('/')[0] ?? '';
-    const pathPart = afterScheme.substring(authority.length).replace(/^\//, '');
+    const pathPart = afterScheme.substring(authority.length).trim().replace(/^\/+|\/+$/g, '');
     const userInfo = authority.includes('@') ? authority.split('@')[0] ?? '' : '';
     const hostPort = authority.includes('@') ? authority.split('@')[1] ?? '' : authority;
     const host = hostPort.split(':')[0] ?? '';
@@ -107,7 +107,12 @@ export function buildPlaybackUrl(
     : '';
   const normalizedHost = normalizeNetworkHost(host);
   const hostPart = port !== '' ? `${normalizedHost}:${port}` : normalizedHost;
-  return `${streamType}://${authPart}${hostPart}/${path}`;
+  // Normalize the path so user input like "/stream1", "//stream1/", " stream1 " all work.
+  // Strip surrounding whitespace and ALL leading/trailing slashes, otherwise the literal
+  // `${hostPart}/${path}` below would produce a double slash (e.g. "host//stream1") when
+  // the user prepends a "/", which playback engines fail to parse.
+  const normalizedPath = (path ?? '').trim().replace(/^\/+|\/+$/g, '');
+  return `${streamType}://${authPart}${hostPart}/${normalizedPath}`;
 }
 
 export function sanitizePlaybackUrl(playbackUrl: string): string {
