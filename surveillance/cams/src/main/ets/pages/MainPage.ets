@@ -130,6 +130,7 @@ struct MainPage {
 
   onPageShow(): void {
     this.isPageHidden = false;
+    AppStorage.setOrCreate('wantBackgroundPlayback', false);
     if (this.vm && this.uiState.playback.isPlaybackFullscreen && !this.uiState.playback.playingCameraId) {
       const resumeId = this.uiState.playback.lastRequestedPlaybackCameraId;
       if (resumeId) {
@@ -149,6 +150,7 @@ struct MainPage {
       this.restoreOrientation();
       const cameraId = this.uiState.playback.playingCameraId;
       const allowed = this.uiState.settings.bgPlaybackEnabled;
+      AppStorage.setOrCreate('wantBackgroundPlayback', allowed && !!cameraId);
       if (!allowed && this.isPageHidden) {
         this.vm!.saveExitCoverImage(cameraId ?? '').then(() => {
           if (this.isPageHidden) {

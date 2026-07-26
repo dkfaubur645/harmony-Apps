@@ -1,4 +1,5 @@
-import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want, wantAgent } from '@kit.AbilityKit';
+import type { WantAgent } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
@@ -38,12 +39,38 @@ export default class EntryAbility extends UIAbility {
     hilog.info(DOMAIN, TAG, 'onForeground');
     console.info('EntryAbility onForeground: setting isAppForeground=true');
     AppStorage.setOrCreate('isAppForeground', true);
+    backgroundTaskManager.stopBackgroundRunning(this.context).then(() => {
+      hilog.info(DOMAIN, TAG, 'stopBackgroundRunning succeeded');
+    }).catch((e: Error) => {
+      hilog.error(DOMAIN, TAG, `stopBackgroundRunning failed: ${e.message}`);
+    });
   }
 
   onBackground(): void {
     hilog.info(DOMAIN, TAG, 'onBackground');
     console.info('EntryAbility onBackground: setting isAppForeground=false');
     AppStorage.setOrCreate('isAppForeground', false);
+    const wantBg = AppStorage.get<boolean>('wantBackgroundPlayback') ?? false;
+    if (wantBg) {
+      const wantAgentInfo: wantAgent.WantAgentInfo = {
+        wants: [{ bundleName: 'com.razor.app', abilityName: 'EntryAbility' }],
+        actionType: wantAgent.OperationType.START_ABILITY,
+        requestCode: 0,
+        actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG],
+      };
+      wantAgent.getWantAgent(wantAgentInfo).then((wantAgentObj: WantAgent) => {
+        const bgMode: string[] = ['audioPlayback'];
+        backgroundTaskManager.startBackgroundRunning(this.context, bgMode, wantAgentObj)
+          .then(() => {
+            hilog.info(DOMAIN, TAG, 'startBackgroundRunning AUDIO_PLAYBACK succeeded');
+          })
+          .catch((e: Error) => {
+            hilog.error(DOMAIN, TAG, `startBackgroundRunning failed: ${e.message}`);
+          });
+      }).catch((e: Error) => {
+        hilog.error(DOMAIN, TAG, `getWantAgent failed: ${e.message}`);
+      });
+    }
   }
 
   onConfigurationUpdate(newConfig: Configuration): void {
