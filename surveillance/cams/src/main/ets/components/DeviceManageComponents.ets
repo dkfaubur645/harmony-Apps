@@ -1,4 +1,5 @@
 import { DeviceFlowStep, VerificationPreview, PlaybackStreamType, sanitizePlaybackUrl, buildPlaybackUrl, defaultPlaybackPort, playbackStreamTypeFromScheme } from '../utils/PlaybackModels';
+import { rstrOf } from '../utils/I18nUtils';
 
 @Component
 export struct DeviceManageTopBar {
@@ -320,7 +321,7 @@ export struct AddCameraFormScreen {
                 .fontSize(16)
                 .fontColor(this.onSurfaceColor)
                 .layoutWeight(1)
-              Text(this.manageVendor.trim() !== '' ? this.manageVendor : getContext(this).resourceManager.getStringByNameSync('auto_detect_onvif'))
+              Text(this.manageVendor.trim() !== '' ? this.manageVendor : rstrOf(this, 'auto_detect_onvif'))
                 .fontSize(16)
                 .fontColor(this.onSurfaceVariantColor)
               SymbolGlyph($r('sys.symbol.chevron_right'))
@@ -796,11 +797,11 @@ export struct ManufacturerPickerScreen {
           .margin({ top: 24 })
 
           if (this.filterBrands(HOT_MANUFACTURERS).length > 0) {
-            this.BrandSection(getContext(this).resourceManager.getStringByNameSync('popular_brands'), this.filterBrands(HOT_MANUFACTURERS))
+            this.BrandSection(rstrOf(this, 'popular_brands'), this.filterBrands(HOT_MANUFACTURERS))
           }
 
           if (this.filterBrands(ALL_MANUFACTURERS).length > 0) {
-            this.BrandSection(getContext(this).resourceManager.getStringByNameSync('all_brands'), this.filterBrands(ALL_MANUFACTURERS))
+            this.BrandSection(rstrOf(this, 'all_brands'), this.filterBrands(ALL_MANUFACTURERS))
           }
 
           if (this.searchQuery.trim() !== ''

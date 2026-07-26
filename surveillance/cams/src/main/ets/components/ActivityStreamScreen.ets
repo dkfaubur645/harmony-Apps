@@ -5,6 +5,7 @@ import { common } from '@kit.AbilityKit';
 import { pasteboard, BusinessError } from '@kit.BasicServicesKit';
 import { promptAction, window } from '@kit.ArkUI';
 import { PrefStore } from '../utils/PrefStore';
+import { rstrOf, rstrNumOf } from '../utils/I18nUtils';
 import {
   showToast,
   RESOLUTION_OPTIONS,
@@ -86,7 +87,7 @@ export struct ActivityStreamScreen {
 
   aboutToAppear(): void {
     this.rtspAddress = buildPhoneRtspAddress();
-    const context = getContext(this) as common.Context;
+    const context = this.getUIContext().getHostContext() as common.Context;
     this.streamManager = new CameraStreamManager(context);
     this.streamManager.setStatusCallback((status: StreamStatus) => {
       this.isStreaming = status.isStreaming;
@@ -178,11 +179,12 @@ export struct ActivityStreamScreen {
   }
 
   private enterFullscreen(): void {
+    console.info(`[FS_DBG] enterFullscreen: called, prev isFullscreen=${this.isFullscreen}, onFullscreenChange set=${this.onFullscreenChange !== null}`);
     this.isFullscreen = true;
     this.fullscreenControlsVisible = true;
     this.resetFullscreenControlsTimer();
     this.onFullscreenChange(true);
-    const context = getContext(this) as common.Context;
+    const context = this.getUIContext().getHostContext() as common.Context;
     try {
       window.getLastWindow(context).then((win: window.Window) => {
         win.setPreferredOrientation(window.Orientation.LANDSCAPE);
@@ -199,7 +201,7 @@ export struct ActivityStreamScreen {
     // Activity 流页面本身是竖屏布局，退出全屏必须强制回到竖屏；
     // 若用 AUTO_ROTATION，设备自动旋转开启时仍会停在横屏，导致竖屏布局
     // 被横向挤压，并重新出现顶部标题栏与底部菜单栏。
-    const context = getContext(this) as common.Context;
+    const context = this.getUIContext().getHostContext() as common.Context;
     try {
       window.getLastWindow(context).then((win: window.Window) => {
         win.setPreferredOrientation(window.Orientation.PORTRAIT);
@@ -211,7 +213,7 @@ export struct ActivityStreamScreen {
 
   private restoreOrientation(): void {
     if (!this.isFullscreen) return;
-    const context = getContext(this) as common.Context;
+    const context = this.getUIContext().getHostContext() as common.Context;
     try {
       window.getLastWindow(context).then((win: window.Window) => {
         win.setPreferredOrientation(window.Orientation.PORTRAIT);
@@ -263,8 +265,8 @@ export struct ActivityStreamScreen {
 
   private connectHintText(): string {
     return this.selectedStreamTool === 'rtmp'
-      ? getContext(this).resourceManager.getStringByNameSync('ipcam_how_to_connect_rtmp_hint')
-      : getContext(this).resourceManager.getStringByNameSync('ipcam_how_to_connect_rtsp_hint');
+      ? rstrOf(this, 'ipcam_how_to_connect_rtmp_hint')
+      : rstrOf(this, 'ipcam_how_to_connect_rtsp_hint');
   }
 
   private async loadSavedSettings(): Promise<void> {
@@ -366,10 +368,10 @@ export struct ActivityStreamScreen {
     try {
       const pasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
       pasteboard.getSystemPasteboard().setData(pasteData).then(() => {
-        showToast(getContext(this).resourceManager.getStringByNameSync('toast_address_copied'));
+        showToast(rstrOf(this, 'toast_address_copied'));
       }).catch((e: BusinessError) => {
         console.error(`ActivityStreamScreen copyAddressToClipboard failed: ${e.message}`);
-        showToast(getContext(this).resourceManager.getStringByNameSync('toast_copy_failed'));
+        showToast(rstrOf(this, 'toast_copy_failed'));
       });
     } catch (e) {
       console.error(`ActivityStreamScreen copyAddressToClipboard exception: ${(e as Error).message}`);
@@ -394,7 +396,7 @@ export struct ActivityStreamScreen {
   private cameraDisplayName(recording: RecordingFile): string {
     return recording.cameraName && recording.cameraName.trim() !== ''
       ? recording.cameraName
-      : getContext(this).resourceManager.getStringByNameSync('recording_unknown_camera');
+      : rstrOf(this, 'recording_unknown_camera');
   }
 
   private recordingMetaText(recording: RecordingFile): string {
@@ -404,17 +406,16 @@ export struct ActivityStreamScreen {
   }
 
   private personEventMetaText(evt: PersonEventLog): string {
-    const template = getContext(this).resourceManager.getStringByNameSync('person_event_meta');
-    return template.replace('%s', `${(evt.confidence * 100).toFixed(0)}%`).replace('%s', evt.bounds);
+    return rstrOf(this, 'person_event_meta', `${(evt.confidence * 100).toFixed(0)}%`, evt.bounds);
   }
 
   private activityCountText(): string {
-    return getContext(this).resourceManager.getStringByNameSync('activity_log_count').replace('%d', String(this.recordings.length));
+    return rstrNumOf(this, 'activity_log_count', this.recordings.length);
   }
 
   @Builder
   ResolutionChip(opt: ResolutionOption) {
-    Text(getContext(this).resourceManager.getStringByNameSync(opt.labelKey))
+    Text(rstrOf(this, opt.labelKey))
       .fontSize(13)
       .fontColor(this.resolutionKey === opt.key ? this.onPrimaryColor : this.onSurfaceColor)
       .fontWeight(this.resolutionKey === opt.key ? FontWeight.Medium : FontWeight.Normal)
@@ -430,7 +431,7 @@ export struct ActivityStreamScreen {
 
   @Builder
   QualityChip(opt: QualityOption) {
-    Text(getContext(this).resourceManager.getStringByNameSync(opt.labelKey))
+    Text(rstrOf(this, opt.labelKey))
       .fontSize(13)
       .fontColor(this.qualityKey === opt.key ? this.onPrimaryColor : this.onSurfaceColor)
       .fontWeight(this.qualityKey === opt.key ? FontWeight.Medium : FontWeight.Normal)
@@ -1106,7 +1107,7 @@ export struct ActivityStreamScreen {
             .padding({ top: 28, bottom: 28 })
             .alignItems(HorizontalAlign.Center)
           } else {
-            ForEach(groupSnapshotsByDate(this.recordings, getContext(this)), (group: SnapshotGroup) => {
+            ForEach(groupSnapshotsByDate(this.recordings, this.getUIContext().getHostContext() as common.Context), (group: SnapshotGroup) => {
               Text(group.label)
                 .fontSize(14)
                 .fontColor(this.onSurfaceVariantColor)

@@ -1,6 +1,7 @@
 import { RecordingFile } from '../model/RecordingFile';
 import { fileIo } from '@kit.CoreFileKit';
 import { promptAction } from '@kit.ArkUI';
+import { rstrOf, rstrNumOf } from '../utils/I18nUtils';
 
 function safeShowToast(message: string): void {
   try {
@@ -225,11 +226,11 @@ export struct SetPinDialog {
 
   private validateAndSubmit(): void {
     if (!/^\d{4}$/.test(this.pin)) {
-      safeShowToast(getContext(this).resourceManager.getStringByNameSync('toast_pin_invalid_length'));
+      safeShowToast(rstrOf(this, 'toast_pin_invalid_length'));
       return;
     }
     if (this.pin !== this.confirmPin) {
-      safeShowToast(getContext(this).resourceManager.getStringByNameSync('toast_pin_mismatch'));
+      safeShowToast(rstrOf(this, 'toast_pin_mismatch'));
       return;
     }
     this.onConfirm(this.pin);

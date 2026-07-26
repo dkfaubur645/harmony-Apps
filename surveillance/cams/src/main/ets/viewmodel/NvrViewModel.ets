@@ -1,7 +1,7 @@
 import { common, ConfigurationConstant, Want } from '@kit.AbilityKit';
 import { promptAction } from '@kit.ArkUI';
 import { image } from '@kit.ImageKit';
-import { fileIo, Environment } from '@kit.CoreFileKit';
+import { fileIo } from '@kit.CoreFileKit';
 import { CameraDevice, createCameraDevice } from '../model/CameraDevice';
 import { rstr, rstrNum } from '../utils/I18nUtils';
 import { RecordingFile, createRecordingFile } from '../model/RecordingFile';
@@ -99,14 +99,11 @@ export class NvrViewModel {
     const appLockEnabled = prefResults[11] as boolean;
     const gridColumns = prefResults[12] as number;
 
-    let defaultDocsPath: string;
-    try {
-      const userDocsDir = Environment.getUserDocumentDir();
-      defaultDocsPath = `${userDocsDir}/cams/data`;
-    } catch (e) {
-      console.error(`Environment.getUserDocumentDir failed: ${(e as Error).message}`);
-      defaultDocsPath = `${this.context.filesDir}/cams/data`;
-    }
+    // Use the app-private files dir as the default storage root. (Previously this tried
+    // Environment.getUserDocumentDir() first, but that API is "not supported on all
+    // devices" and already had a filesDir fallback, so prefer the universally-supported
+    // path directly.)
+    const defaultDocsPath: string = `${this.context.filesDir}/cams/data`;
     const isFirstLaunch = !savedStoragePath || savedStoragePath.trim() === '';
     const initialStorage = savedStoragePath && savedStoragePath.trim() !== '' && savedStoragePath !== '/sdcard/NVR' && savedStoragePath.startsWith('/')
       ? savedStoragePath

@@ -56,12 +56,21 @@ export async function checkCameraReachable(camera: CameraDevice, timeoutMs: numb
 
   try {
     const bindAddr = addrFamily === 2 ? '::' : '0.0.0.0';
-    await tcpSocket.bind({ address: bindAddr, port: 0, family: addrFamily });
+    try {
+      await tcpSocket.bind({ address: bindAddr, port: 0, family: addrFamily });
+    } catch (e) {
+      return { reachable: false, latencyMs: Date.now() - startTime, error: (e as Error).message };
+    }
 
-    const connectPromise = tcpSocket.connect({
-      address: { address: resolvedIp, port: port, family: addrFamily },
-      timeout: timeoutMs,
-    });
+    let connectPromise: Promise<void>;
+    try {
+      connectPromise = tcpSocket.connect({
+        address: { address: resolvedIp, port: port, family: addrFamily },
+        timeout: timeoutMs,
+      });
+    } catch (e) {
+      return { reachable: false, latencyMs: Date.now() - startTime, error: (e as Error).message };
+    }
 
     const timeoutPromise = new Promise<void>((_, reject) => {
       timerId = setTimeout(() => {

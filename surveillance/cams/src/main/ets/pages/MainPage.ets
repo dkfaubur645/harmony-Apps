@@ -4,6 +4,7 @@ import { picker } from '@kit.CoreFileKit';
 import { CameraDevice, cloneCameraDevice } from '../model/CameraDevice';
 import { RecordingFile } from '../model/RecordingFile';
 import { NvrViewModel } from '../viewmodel/NvrViewModel';
+import { rstrOf } from '../utils/I18nUtils';
 import { DeviceFlowStep, VerificationPreview, PlaybackStreamType, sanitizePlaybackUrl, buildPlaybackUrl, defaultPlaybackPort, playbackStreamTypeFromScheme, enrichCameraRtspUrl, cameraBadge, snapshotCameraKey } from '../utils/PlaybackModels';
 import { NvrColors, getColors, AppearanceThemeState } from '../theme/NvrTheme';
 import { NvrMainTopBar, NvrBottomBar, CameraHomeScreen, PlaybackFullscreenScreen, CameraActionOverlay } from '../components/NvrShellComponents';
@@ -459,7 +460,7 @@ struct MainPage {
                     onRtmpAutoStreamChange: (v: boolean) => { this.vm?.onRtmpAutoStreamChange(v); this.syncState(); },
                     onBgPlaybackChange: (v: boolean) => { this.vm?.onBgPlaybackChange(v); this.syncState(); },
                     onClearRecordings: () => { this.pendingClearRecordingsConfirm = true; },
-                    onManageRtmpSettings: () => safeShowToast(getContext(this).resourceManager.getStringByNameSync('toast_rtmp_configure_hint')),
+                    onManageRtmpSettings: () => safeShowToast(rstrOf(this, 'toast_rtmp_configure_hint')),
                     appLockEnabled: this.uiState.appLockEnabled ?? false,
                     onAppLockChange: (enabled: boolean) => {
                       if (enabled) {
@@ -516,7 +517,7 @@ struct MainPage {
       if (this.getCameraInAction() !== null && this.uiState.selectedTab !== 5) {
         CameraActionOverlay({
           camera: this.getCameraInAction()!,
-          badge: getContext(this).resourceManager.getStringByNameSync('badge_cam'),
+          badge: rstrOf(this, 'badge_cam'),
           accentColor: this.colors.primary,
           surfaceColor: this.colors.surface,
           onSurfaceColor: this.colors.onSurface,
@@ -572,7 +573,7 @@ struct MainPage {
                 const deleted = this.vm.storageManager.deleteFile(file.filePath);
                 this.vm.onPendingDeleteSnapshotChange(null);
                 this.vm.reloadSnapshots().then(() => this.syncState());
-                safeShowToast(deleted ? getContext(this).resourceManager.getStringByNameSync('toast_snapshot_deleted') : getContext(this).resourceManager.getStringByNameSync('toast_delete_failed'));
+                safeShowToast(deleted ? rstrOf(this, 'toast_snapshot_deleted') : rstrOf(this, 'toast_delete_failed'));
               }
               this.syncState();
             },
@@ -595,7 +596,7 @@ struct MainPage {
             onConfirm: (pin: string) => {
               this.vm?.setAppLock(true, pin).then(() => {
                 this.showSetPinDialog = false;
-                safeShowToast(getContext(this).resourceManager.getStringByNameSync('toast_pin_set_success'));
+                safeShowToast(rstrOf(this, 'toast_pin_set_success'));
                 this.syncState();
               });
             },
@@ -612,10 +613,10 @@ struct MainPage {
       if (this.pendingClearRecordingsConfirm) {
         Column() {
           ConfirmActionDialog({
-            title: getContext(this).resourceManager.getStringByNameSync('dialog_clear_recordings_title'),
-            message: getContext(this).resourceManager.getStringByNameSync('dialog_clear_recordings_message'),
-            confirmLabel: getContext(this).resourceManager.getStringByNameSync('dialog_delete'),
-            cancelLabel: getContext(this).resourceManager.getStringByNameSync('dialog_cancel'),
+            title: rstrOf(this, 'dialog_clear_recordings_title'),
+            message: rstrOf(this, 'dialog_clear_recordings_message'),
+            confirmLabel: rstrOf(this, 'dialog_delete'),
+            cancelLabel: rstrOf(this, 'dialog_cancel'),
             accentColor: this.colors.primary,
             errorColor: this.colors.error,
             onDismiss: () => { this.pendingClearRecordingsConfirm = false; },
@@ -697,7 +698,7 @@ struct MainPage {
                 this.pinInput = '';
                 this.syncState();
               } else {
-                safeShowToast(getContext(this).resourceManager.getStringByNameSync('toast_pin_error'));
+                safeShowToast(rstrOf(this, 'toast_pin_error'));
                 this.pinInput = '';
               }
             });
@@ -861,7 +862,7 @@ struct MainPage {
   PlaybackFullscreenContent() {
     PlaybackFullscreenScreen({
       camera: this.getFullscreenCamera()!,
-      badge: getContext(this).resourceManager.getStringByNameSync('badge_cam'),
+      badge: rstrOf(this, 'badge_cam'),
       isPlaying: this.playbackControlPlaying,
       isMuted: this.isMuted,
       isVideoReady: this.isVideoReady,
@@ -924,11 +925,11 @@ struct MainPage {
         if (this.isMuted) {
           this.isMuted = false;
           this.vm?.onCurrentPlayerSetVolume(this.lastNonZeroVolume);
-          safeShowToast(getContext(this).resourceManager.getStringByNameSync('toast_sound_restored'));
+          safeShowToast(rstrOf(this, 'toast_sound_restored'));
         } else {
           this.isMuted = true;
           this.vm?.onCurrentPlayerSetVolume(0);
-          safeShowToast(getContext(this).resourceManager.getStringByNameSync('toast_muted'));
+          safeShowToast(rstrOf(this, 'toast_muted'));
         }
       },
       onSnapshot: () => {
@@ -936,13 +937,13 @@ struct MainPage {
         const cam = this.getFullscreenCamera();
         const cameraName = cam?.name ?? cameraId ?? '';
         if (!cameraId) {
-          safeShowToast(getContext(this).resourceManager.getStringByNameSync('toast_no_camera_info'));
+          safeShowToast(rstrOf(this, 'toast_no_camera_info'));
           return;
         }
         this.vm?.saveSnapshot(cameraId, cameraName).then(() => this.syncState());
       },
       onToggleRecord: () => { this.vm?.toggleRecording().then(() => this.syncState()); },
-      onMore: () => { safeShowToast(getContext(this).resourceManager.getStringByNameSync('toast_feature_coming_soon')); },
+      onMore: () => { safeShowToast(rstrOf(this, 'toast_feature_coming_soon')); },
       onSwipeLeft: () => this.switchCamera(1),
       onSwipeRight: () => this.switchCamera(-1),
     })
@@ -950,13 +951,13 @@ struct MainPage {
 
   private getDeviceManageTitle(): string {
     switch (this.uiState.deviceForm.deviceFlowStep) {
-      case DeviceFlowStep.Landing: return getContext(this).resourceManager.getStringByNameSync('device_manage_title_add');
-      case DeviceFlowStep.Verifying: return getContext(this).resourceManager.getStringByNameSync('device_manage_title_verifying');
-      case DeviceFlowStep.VendorPicker: return getContext(this).resourceManager.getStringByNameSync('select_manufacturer');
+      case DeviceFlowStep.Landing: return rstrOf(this, 'device_manage_title_add');
+      case DeviceFlowStep.Verifying: return rstrOf(this, 'device_manage_title_verifying');
+      case DeviceFlowStep.VendorPicker: return rstrOf(this, 'select_manufacturer');
       case DeviceFlowStep.Form:
         return this.uiState.deviceForm.selectedDeviceId === null
-          ? getContext(this).resourceManager.getStringByNameSync('device_manage_title_new')
-          : (this.uiState.deviceForm.manageName || getContext(this).resourceManager.getStringByNameSync('device_manage_title_edit'));
+          ? rstrOf(this, 'device_manage_title_new')
+          : (this.uiState.deviceForm.manageName || rstrOf(this, 'device_manage_title_edit'));
       default: return '';
     }
   }
@@ -1002,7 +1003,7 @@ struct MainPage {
     const idx = this.cameras.findIndex(c => c.id === device.id);
     this.vm.onSelectedCameraIndexChange(idx >= 0 ? idx : 0);
     if (!this.isVlcAvailable) {
-      safeShowToast(getContext(this).resourceManager.getStringByNameSync('toast_player_unavailable'));
+      safeShowToast(rstrOf(this, 'toast_player_unavailable'));
       return;
     }
     const cameraToPlay = await enrichCameraRtspUrl(device, this.vm.prefs);
@@ -1086,6 +1087,6 @@ struct MainPage {
   }
 
   private showPlaybackMoreMenu(): void {
-    safeShowToast(getContext(this).resourceManager.getStringByNameSync('toast_feature_coming_soon'));
+    safeShowToast(rstrOf(this, 'toast_feature_coming_soon'));
   }
 }

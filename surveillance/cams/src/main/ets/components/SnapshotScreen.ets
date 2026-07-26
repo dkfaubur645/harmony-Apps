@@ -1,5 +1,6 @@
 import { RecordingFile } from '../model/RecordingFile';
 import { SnapshotGroup, CameraSnapshotGroup, groupSnapshotsByCameraThenDate } from './NvrStreamShared';
+import { common } from '@kit.AbilityKit';
 
 @Component
 export struct SnapshotScreen {
@@ -102,7 +103,7 @@ export struct SnapshotScreen {
           .justifyContent(FlexAlign.Center)
           .alignItems(HorizontalAlign.Center)
         } else {
-        ForEach(groupSnapshotsByCameraThenDate(this.snapshots, getContext(this)), (cameraGroup: CameraSnapshotGroup) => {
+        ForEach(groupSnapshotsByCameraThenDate(this.snapshots, this.getUIContext().getHostContext() as common.Context), (cameraGroup: CameraSnapshotGroup) => {
           // Level 1 header: camera name + count.
           Row() {
             Text(cameraGroup.cameraName)

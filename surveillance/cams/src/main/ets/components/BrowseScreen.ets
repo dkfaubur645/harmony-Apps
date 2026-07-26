@@ -8,6 +8,7 @@ import {
 } from '../utils/BrowsePersistence';
 import { BrowseFavorite, BrowseNetworkSource, BrowseSourceKind, DiscoveredDevice } from '../model/BrowseModels';
 import { NetworkDiscoveryService } from '../utils/NetworkDiscoveryService';
+import { rstrOf, rstrNumOf } from '../utils/I18nUtils';
 
 function safeShowToast(message: string): void {
   try {
@@ -333,7 +334,7 @@ export struct BrowseScreen {
     this.urlInput = '';
     this.userInput = '';
     this.passwordInput = '';
-    safeShowToast(getContext(this).resourceManager.getStringByNameSync('toast_network_source_added'));
+    safeShowToast(rstrOf(this, 'toast_network_source_added'));
   }
 
   private async removeNetworkSource(id: string): Promise<void> {
@@ -355,13 +356,13 @@ export struct BrowseScreen {
       this.discoveredDevices = devices;
       this.isScanning = false;
       if (devices.length === 0) {
-        safeShowToast(getContext(this).resourceManager.getStringByNameSync('toast_no_devices_found'));
+        safeShowToast(rstrOf(this, 'toast_no_devices_found'));
       } else {
-        safeShowToast(getContext(this).resourceManager.getStringByNameSync('toast_devices_found').replace('%d', String(devices.length)));
+        safeShowToast(rstrNumOf(this, 'toast_devices_found', devices.length));
       }
     }).catch(() => {
       this.isScanning = false;
-      safeShowToast(getContext(this).resourceManager.getStringByNameSync('toast_scan_failed'));
+      safeShowToast(rstrOf(this, 'toast_scan_failed'));
     });
   }
 

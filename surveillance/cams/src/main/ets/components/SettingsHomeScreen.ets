@@ -1,4 +1,5 @@
 import { ThemeOptionItem } from './NvrStreamShared';
+import { rstrOf, rstrNumOf } from '../utils/I18nUtils';
 
 @Component
 export struct SettingsHomeScreen {
@@ -58,9 +59,9 @@ export struct SettingsHomeScreen {
 
           Row({ space: 3 }) {
             ForEach([
-              { value: 'system', label: getContext(this).resourceManager.getStringByNameSync('theme_system') },
-              { value: 'light', label: getContext(this).resourceManager.getStringByNameSync('theme_light') },
-              { value: 'dark', label: getContext(this).resourceManager.getStringByNameSync('theme_dark') },
+              { value: 'system', label: rstrOf(this, 'theme_system') },
+              { value: 'light', label: rstrOf(this, 'theme_light') },
+              { value: 'dark', label: rstrOf(this, 'theme_dark') },
             ], (item: ThemeOptionItem) => {
               Text(item.label)
                 .fontSize(14)

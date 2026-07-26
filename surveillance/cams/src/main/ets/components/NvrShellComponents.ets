@@ -2,6 +2,7 @@ import { CameraDevice } from '../model/CameraDevice';
 import { RecordingFile, readableFileSize } from '../model/RecordingFile';
 import { promptAction } from '@kit.ArkUI';
 import { PlaybackStreamType, playbackStreamTypeFromUrl } from '../utils/PlaybackModels';
+import { rstrOf, rstrNumOf } from '../utils/I18nUtils';
 
 const XCOMPONENT_TYPE_SURFACE = 0;
 
@@ -75,11 +76,11 @@ export struct NvrMainTopBar {
 
   private getTabTitle(): string {
     switch (this.selectedTab) {
-      case 0: return getContext(this).resourceManager.getStringByNameSync('tab_cameras');
-      case 1: return getContext(this).resourceManager.getStringByNameSync('tab_dashboard');
-      case 2: return getContext(this).resourceManager.getStringByNameSync('tab_activity');
-      case 3: return getContext(this).resourceManager.getStringByNameSync('tab_snapshots');
-      default: return getContext(this).resourceManager.getStringByNameSync('tab_settings');
+      case 0: return rstrOf(this, 'tab_cameras');
+      case 1: return rstrOf(this, 'tab_dashboard');
+      case 2: return rstrOf(this, 'tab_activity');
+      case 3: return rstrOf(this, 'tab_snapshots');
+      default: return rstrOf(this, 'tab_settings');
     }
   }
 }
@@ -176,9 +177,9 @@ export struct CameraHomeScreen {
         // Filter chips
         Row() {
           ForEach([
-            { label: getContext(this).resourceManager.getStringByNameSync('filter_all'), value: 'all' },
-            { label: getContext(this).resourceManager.getStringByNameSync('filter_online'), value: 'online' },
-            { label: getContext(this).resourceManager.getStringByNameSync('filter_offline'), value: 'offline' },
+            { label: rstrOf(this, 'filter_all'), value: 'all' },
+            { label: rstrOf(this, 'filter_online'), value: 'online' },
+            { label: rstrOf(this, 'filter_offline'), value: 'offline' },
           ], (item: FilterChipItem) => {
             Text(item.label)
               .fontSize(12)
@@ -337,7 +338,7 @@ export struct CameraGridCard {
     if (streamType === PlaybackStreamType.RTSP) return 'RTSP';
     if (streamType === PlaybackStreamType.HTTP || streamType === PlaybackStreamType.HTTPS) return 'HTTP';
     if (streamType === PlaybackStreamType.RTMP) return 'RTMP';
-    return getContext(this).resourceManager.getStringByNameSync('badge_cam');
+    return rstrOf(this, 'badge_cam');
   }
 
 }
@@ -612,10 +613,10 @@ export struct NvrBottomBar {
   build(): void {
     Row() {
       ForEach([
-        { label: getContext(this).resourceManager.getStringByNameSync('tab_cameras'), icon: $r('sys.symbol.video_fill'), index: 0 },
-        { label: getContext(this).resourceManager.getStringByNameSync('tab_activity'), icon: $r('sys.symbol.histogram'), index: 2 },
-        { label: getContext(this).resourceManager.getStringByNameSync('tab_snapshots'), icon: $r('sys.symbol.camera_fill'), index: 3 },
-        { label: getContext(this).resourceManager.getStringByNameSync('tab_settings'), icon: $r('sys.symbol.gearshape_fill'), index: 4 },
+        { label: rstrOf(this, 'tab_cameras'), icon: $r('sys.symbol.video_fill'), index: 0 },
+        { label: rstrOf(this, 'tab_activity'), icon: $r('sys.symbol.histogram'), index: 2 },
+        { label: rstrOf(this, 'tab_snapshots'), icon: $r('sys.symbol.camera_fill'), index: 3 },
+        { label: rstrOf(this, 'tab_settings'), icon: $r('sys.symbol.gearshape_fill'), index: 4 },
       ], (item: TabBarItem) => {
         Column() {
           SymbolGlyph(item.icon)
