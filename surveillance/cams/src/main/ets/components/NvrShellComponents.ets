@@ -279,13 +279,23 @@ export struct CameraGridCard {
             .height('100%')
             .objectFit(ImageFit.Cover)
         } else {
-          Column()
-            .width('100%')
-            .height('100%')
-            .linearGradient({
-              direction: GradientDirection.Right,
-              colors: [[this.surfaceVariantColor, 0.0], [this.isPlaying ? this.secondaryContainerColor : this.surfaceVariantColor, 1.0]]
-            })
+          // No snapshot cover yet: show a "暂无快照" placeholder instead of a bare gradient.
+          Column({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.video_fill'))
+              .fontSize(34)
+              .fontColor([this.onSurfaceVariantColor])
+            Text($r('app.string.no_snapshots'))
+              .fontSize(13)
+              .fontColor(this.onSurfaceVariantColor)
+          }
+          .width('100%')
+          .height('100%')
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+          .linearGradient({
+            direction: GradientDirection.Right,
+            colors: [[this.surfaceVariantColor, 0.0], [this.isPlaying ? this.secondaryContainerColor : this.surfaceVariantColor, 1.0]]
+          })
         }
       }
       .width('100%')
