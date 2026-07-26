@@ -82,7 +82,7 @@
 
     { "name": "tab_cameras", "value": "摄像机" },
     { "name": "tab_browse", "value": "浏览" },
-    { "name": "tab_activity", "value": "活动" },
+    { "name": "tab_activity", "value": "推流" },
     { "name": "tab_snapshots", "value": "快照" },
     { "name": "tab_settings", "value": "设置" },
     { "name": "tab_dashboard", "value": "仪表板" },

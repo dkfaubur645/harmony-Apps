@@ -90,6 +90,7 @@ export struct ActivityStreamScreen {
     this.streamManager = new CameraStreamManager(context);
     this.streamManager.setStatusCallback((status: StreamStatus) => {
       console.info(`[MUTE_DBG] statusCallback: isStreaming=${status.isStreaming}, audioMuted=${status.audioMuted}, prevIsMuted=${this.isMuted}`);
+      console.info(`[PD_DBG] statusCallback: personDetected=${status.personDetected}, personEvents=${status.personEvents?.length ?? 0}`);
       this.isStreaming = status.isStreaming;
       this.isPreviewRunning = status.isPreviewRunning;
       this.statusText = status.statusText;
@@ -977,8 +978,8 @@ export struct ActivityStreamScreen {
         .backgroundColor('#000000')
         .width('100%')
 
-        // === Person detection card (hidden) ===
-        if (false) {
+        // === Person detection card ===
+        if (true) {
         Column() {
           Row() {
             Text($r('app.string.person_detection'))
@@ -988,6 +989,7 @@ export struct ActivityStreamScreen {
               .layoutWeight(1)
             Toggle({ type: ToggleType.Switch, isOn: this.personDetectionEnabled })
               .onChange((on: boolean) => {
+                console.info(`[PD_DBG] UI toggle onChange: on=${on}, mgrNull=${this.streamManager === null}`);
                 this.personDetectionEnabled = on;
                 this.streamManager?.setPersonDetectionEnabled(on);
                 this.prefStore?.putBoolean('ipcam_person_detection', on);

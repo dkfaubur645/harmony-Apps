@@ -6,7 +6,7 @@
 
     { "name": "tab_cameras", "value": "Cameras" },
     { "name": "tab_browse", "value": "Browse" },
-    { "name": "tab_activity", "value": "Activity" },
+    { "name": "tab_activity", "value": "Stream" },
     { "name": "tab_snapshots", "value": "Snapshots" },
     { "name": "tab_settings", "value": "Settings" },
     { "name": "tab_dashboard", "value": "Dashboard" },

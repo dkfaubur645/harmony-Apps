@@ -613,7 +613,6 @@ export struct NvrBottomBar {
     Row() {
       ForEach([
         { label: getContext(this).resourceManager.getStringByNameSync('tab_cameras'), icon: $r('sys.symbol.video_fill'), index: 0 },
-        { label: getContext(this).resourceManager.getStringByNameSync('tab_browse'), icon: $r('sys.symbol.compass'), index: 1 },
         { label: getContext(this).resourceManager.getStringByNameSync('tab_activity'), icon: $r('sys.symbol.histogram'), index: 2 },
         { label: getContext(this).resourceManager.getStringByNameSync('tab_snapshots'), icon: $r('sys.symbol.camera_fill'), index: 3 },
         { label: getContext(this).resourceManager.getStringByNameSync('tab_settings'), icon: $r('sys.symbol.gearshape_fill'), index: 4 },
