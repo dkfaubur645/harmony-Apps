@@ -16,17 +16,6 @@ export struct SnapshotScreen {
   onShareSnapshot: (file: RecordingFile) => void = () => {};
   onViewMore: () => void = () => {};
 
-  // Total snapshot count within a camera group (summed across its date sub-groups).
-  // Used inline in the build() below because ArkUI ForEach item generators only allow
-  // UI component syntax, so the count must come from a method call, not a local const.
-  private cameraGroupCount(group: CameraSnapshotGroup): number {
-    let n = 0;
-    for (const dg of group.dateGroups) {
-      n += dg.items.length;
-    }
-    return n;
-  }
-
   build(): void {
     Scroll() {
       Column() {
@@ -104,7 +93,7 @@ export struct SnapshotScreen {
           .alignItems(HorizontalAlign.Center)
         } else {
         ForEach(groupSnapshotsByCameraThenDate(this.snapshots, this.getUIContext().getHostContext() as common.Context), (cameraGroup: CameraSnapshotGroup) => {
-          // Level 1 header: camera name + count.
+          // Level 1 header: camera name.
           Row() {
             Text(cameraGroup.cameraName)
               .fontSize(18)
@@ -113,10 +102,6 @@ export struct SnapshotScreen {
               .layoutWeight(1)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text(`${this.cameraGroupCount(cameraGroup)}`)
-              .fontSize(13)
-              .fontColor(this.onSurfaceVariantColor)
-              .margin({ left: 8 })
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)

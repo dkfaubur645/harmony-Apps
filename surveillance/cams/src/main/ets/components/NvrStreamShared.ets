@@ -37,7 +37,7 @@ export const QUALITY_OPTIONS: QualityOption[] = [
   { key: 'high', labelKey: 'ipcam_quality_high', multiplier: 1.6 },
 ];
 
-export const FPS_OPTIONS: number[] = [15, 24, 30];
+export const FPS_OPTIONS: number[] = [15, 24, 30, 60];
 
 export interface ThemeOptionItem {
   value: string;

@@ -13,7 +13,7 @@ import { BrowseScreen } from '../components/BrowseScreen';
 import { ActivityStreamScreen } from '../components/ActivityStreamScreen';
 import { SnapshotScreen } from '../components/SnapshotScreen';
 import { SettingsHomeScreen } from '../components/SettingsHomeScreen';
-import { RecordingPreviewDialog, DeleteSnapshotConfirmDialog, ConfirmActionDialog, SetPinDialog, FeedbackDialog } from '../components/NvrDialogComponents';
+import { RecordingPreviewDialog, DeleteSnapshotConfirmDialog, ConfirmActionDialog, SetPinDialog, FeedbackDialog, SnapshotViewerDialog } from '../components/NvrDialogComponents';
 import { NvrUiState, copyUiState } from '../viewmodel/NvrUiState';
 
 function safeShowToast(message: string): void {
@@ -102,6 +102,8 @@ struct MainPage {
   @State showSetPinDialog: boolean = false;
   @State pendingClearRecordingsConfirm: boolean = false;
   @State showFeedbackDialog: boolean = false;
+  @State viewingSnapshotIndex: number = -1;
+  @State viewingSnapshotList: RecordingFile[] = [];
   private pollTimerId: number = -1;
   private controlsTimerId: number = -1;
   private videoPollTimerId: number = -1;
@@ -422,7 +424,15 @@ struct MainPage {
                     onSurfaceVariantColor: this.colors.onSurfaceVariant,
                     accentColor: this.colors.primary,
                     onPrimaryColor: this.colors.onPrimary,
-                    onOpenSnapshot: (file: RecordingFile) => this.onOpenRecording(file),
+                    onOpenSnapshot: (file: RecordingFile) => {
+                      // Restrict the viewer to the SAME camera's snapshots only, so swiping
+                      // left/right stays within one camera (not across all cameras).
+                      const camName = file.cameraName ?? '';
+                      const sameCamera = this.snapshots.filter((s: RecordingFile) => (s.cameraName ?? '') === camName);
+                      const idx = sameCamera.findIndex((s: RecordingFile) => s.filePath === file.filePath);
+                      this.viewingSnapshotList = sameCamera;
+                      this.viewingSnapshotIndex = idx >= 0 ? idx : 0;
+                    },
                     onDeleteSnapshot: (file: RecordingFile) => this.onDeleteSnapshot(file),
                     onShareSnapshot: (file: RecordingFile) => { this.vm?.shareSnapshot(file.filePath); },
                     onViewMore: () => this.onTabSelected(0),
@@ -651,6 +661,14 @@ struct MainPage {
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
         .backgroundColor('#99000000')
+      }
+
+      if (this.viewingSnapshotIndex >= 0) {
+        SnapshotViewerDialog({
+          snapshots: this.viewingSnapshotList,
+          initialIndex: this.viewingSnapshotIndex,
+          onDismiss: () => { this.viewingSnapshotIndex = -1; },
+        })
       }
     }
     .width('100%')

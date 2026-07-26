@@ -40,7 +40,7 @@ export struct ActivityStreamScreen {
   @State selectedStreamTool: string = 'rtsp';
   @State isStreaming: boolean = false;
   @State isPreviewRunning: boolean = true;
-  @State useFrontCamera: boolean = false;
+  @State useFrontCamera: boolean = true;
   @State statusText: string = '';
   @State rtspAddress: string = buildPhoneRtspAddress();
   @State clientCount: number = 0;
@@ -165,7 +165,10 @@ export struct ActivityStreamScreen {
   private computeBitrate(): number {
     const res = this.findResolution(this.resolutionKey);
     const q = this.findQuality(this.qualityKey);
-    return Math.round(res.baseBitrate * q.multiplier);
+    // Scale bitrate with frame rate (30fps is the base). Higher fps needs more bits to
+    // avoid quality loss; lower fps uses proportionally less.
+    const fpsFactor = this.fpsValue / 30;
+    return Math.round(res.baseBitrate * q.multiplier * fpsFactor);
   }
 
   private currentOutputText(): string {

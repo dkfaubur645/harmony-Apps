@@ -291,3 +291,102 @@ export struct SetPinDialog {
     .padding({ bottom: 8 })
   }
 }
+
+/**
+ * Full-screen snapshot viewer with swipe-to-browse: black background, each image centered
+ * with contain fit, pinch-to-zoom, double-tap to reset. A Swiper lets the user swipe
+ * left/right through the snapshot list. Tap the image to close.
+ */
+@Component
+export struct SnapshotViewerDialog {
+  snapshots: RecordingFile[] = [];
+  initialIndex: number = 0;
+  onDismiss: () => void = () => {};
+  @State currentIndex: number = 0;
+  @State zoomScale: number = 1;
+  @State baseScale: number = 1;
+  private scroller: SwiperController = new SwiperController();
+
+  aboutToAppear(): void {
+    this.currentIndex = this.initialIndex;
+  }
+
+  // Build a readable title: "cameraName · YYYY-MM-DD HH:MM:SS" from the capture timestamp.
+  private currentDisplayTitle(): string {
+    const file = this.snapshots[this.currentIndex];
+    if (!file) return '';
+    const name = file.cameraName || file.fileName || '';
+    if (file.startTime) {
+      const d = new Date(file.startTime);
+      const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+      return `${name} · ${date} ${time}`;
+    }
+    return name;
+  }
+
+  build(): void {
+    // Stack: Swiper (fills screen) on the bottom, top bar (solid black strip) on top.
+    Stack({ alignContent: Alignment.TopStart }) {
+      Swiper(this.scroller) {
+        ForEach(this.snapshots, (file: RecordingFile, index: number) => {
+          // Each page: a full-screen image with pinch-zoom and double-tap reset.
+          Image(`file://${file.filePath}`)
+            .objectFit(ImageFit.Contain)
+            .width('100%')
+            .height('100%')
+            .gesture(
+              GestureGroup(GestureMode.Exclusive,
+                PinchGesture()
+                  .onActionStart(() => { this.baseScale = this.zoomScale; })
+                  .onActionUpdate((event: GestureEvent) => {
+                    this.zoomScale = Math.min(5, Math.max(1, this.baseScale * event.scale));
+                  }),
+                TapGesture({ count: 2 })
+                  .onAction(() => { this.zoomScale = 1; }),
+              ),
+            )
+            .scale({ x: this.zoomScale, y: this.zoomScale })
+            .onClick(() => this.onDismiss())
+        }, (file: RecordingFile) => file.filePath)
+      }
+      .index(this.initialIndex)
+      .indicator(false)
+      .loop(false)
+      .width('100%')
+      .height('100%')
+      .onChange((index: number) => {
+        this.currentIndex = index;
+        // Reset zoom when switching pages.
+        this.zoomScale = 1;
+      })
+
+      // Top bar: camera name + capture timestamp + index/total + close button.
+      Row() {
+        Text(this.currentDisplayTitle())
+          .fontSize(15)
+          .fontColor('#FFFFFF')
+          .fontWeight(FontWeight.Medium)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        Text(`${this.currentIndex + 1}/${this.snapshots.length}`)
+          .fontSize(13)
+          .fontColor('#FFFFFFAA')
+          .margin({ left: 8 })
+        SymbolGlyph($r('sys.symbol.xmark'))
+          .fontSize(22)
+          .fontColor(['#FFFFFF'])
+          .padding({ left: 12 })
+          .onClick(() => this.onDismiss())
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+      .backgroundColor('#000000')
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor('#000000')
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
+  }
+}

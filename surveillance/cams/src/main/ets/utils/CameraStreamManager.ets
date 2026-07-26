@@ -55,7 +55,7 @@ export class CameraStreamManager {
   private previewSurfaceId: string = '';
   private audioEncoderReady: boolean = false;
   private audioMuted: boolean = false;
-  private useFrontCamera: boolean = false;
+  private useFrontCamera: boolean = true;
   private streaming: boolean = false;
   private previewReady: boolean = false;
   private statusCallback: ((status: StreamStatus) => void) | null = null;
@@ -124,6 +124,30 @@ export class CameraStreamManager {
     this.framerate = framerate;
     console.info(`${TAG} setVideoConfig: ${width}x${height} bitrate=${bitrate} fps=${framerate}`);
     return true;
+  }
+
+  /**
+   * Select the best video profile: prefer an exact size match whose frameRateRange covers
+   * the requested framerate; fall back to the same size ignoring framerate; finally fall
+   * back to the first available profile. This lets 60fps work when the hardware supports it
+   * while degrading gracefully (clamped by the camera) when it doesn't.
+   */
+  private selectVideoProfile(profiles: camera.VideoProfile[]): camera.VideoProfile {
+    const sameSize = profiles.filter((p: camera.VideoProfile) =>
+      p.size.width === this.width && p.size.height === this.height);
+    if (sameSize.length > 0) {
+      const withFps = sameSize.find((p: camera.VideoProfile) => {
+        const range = p.frameRateRange;
+        return range && range.min <= this.framerate && this.framerate <= range.max;
+      });
+      const chosen = withFps ?? sameSize[0];
+      const range = chosen.frameRateRange;
+      console.info(`${TAG} selectVideoProfile: ${chosen.size.width}x${chosen.size.height}, ` +
+        `frameRateRange=${range ? range.min + '-' + range.max : 'n/a'}, requestedFps=${this.framerate}`);
+      return chosen;
+    }
+    console.info(`${TAG} selectVideoProfile: no exact size match, using first profile`);
+    return profiles[0];
   }
 
   setAudioMuted(muted: boolean): void {
@@ -650,9 +674,7 @@ export class CameraStreamManager {
         const cameraDevice = this.useFrontCamera ? cameras[cameras.length - 1] : cameras[0];
         const outputCapability = this.cameraManager.getSupportedOutputCapability(cameraDevice, camera.SceneMode.NORMAL_VIDEO);
 
-        const videoProfile = outputCapability.videoProfiles.find((p: camera.VideoProfile) => {
-          return p.size.width === this.width && p.size.height === this.height;
-        }) ?? outputCapability.videoProfiles[0];
+        const videoProfile = this.selectVideoProfile(outputCapability.videoProfiles);
         console.info(`${TAG} startStream: videoProfile size=${videoProfile.size.width}x${videoProfile.size.height}`);
 
         this.videoOutput = this.cameraManager.createVideoOutput(videoProfile, this.encoderSurfaceId);
@@ -860,9 +882,7 @@ export class CameraStreamManager {
       const cameras = this.cameraManager!.getSupportedCameras();
       const cameraDevice = this.useFrontCamera ? cameras[cameras.length - 1] : cameras[0];
       const outputCapability = this.cameraManager!.getSupportedOutputCapability(cameraDevice, camera.SceneMode.NORMAL_VIDEO);
-      const videoProfile = outputCapability.videoProfiles.find((p: camera.VideoProfile) => {
-        return p.size.width === this.width && p.size.height === this.height;
-      }) ?? outputCapability.videoProfiles[0];
+      const videoProfile = this.selectVideoProfile(outputCapability.videoProfiles);
 
       console.info(`${TAG} resumeStream: creating VideoOutput...`);
       this.videoOutput = this.cameraManager!.createVideoOutput(videoProfile, this.encoderSurfaceId);
