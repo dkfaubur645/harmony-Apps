@@ -1,6 +1,7 @@
 import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { PrefStore } from '../utils/PrefStore';
 
 const DOMAIN = 0x0001;
