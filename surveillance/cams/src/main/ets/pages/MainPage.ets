@@ -407,7 +407,10 @@ struct MainPage {
                     rtmpPasswordInput: this.uiState.settings.rtmpPasswordInput,
                     onOpenRecording: (file: RecordingFile) => this.onOpenRecording(file),
                     onRefreshRecordings: () => this.onRefreshRecordings(),
-                    onFullscreenChange: (isFullscreen: boolean) => { this.activityFullscreen = isFullscreen; },
+                    onFullscreenChange: (isFullscreen: boolean) => {
+                      console.info(`[FS_DBG] onFullscreenChange: isFullscreen=${isFullscreen}, prev activityFullscreen=${this.activityFullscreen}`);
+                      this.activityFullscreen = isFullscreen;
+                    },
                   })
                 } else if (this.uiState.selectedTab === 3) {
                   SnapshotScreen({
