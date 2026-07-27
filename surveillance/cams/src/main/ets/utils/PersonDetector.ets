@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit';
-import { DetectedPerson, DetectionEventType } from './DetectionTypes';
+import { util } from '@kit.ArkTS';
+import { DetectedPerson, DetectionEventType, DetectionSnapshot } from './DetectionTypes';
 
 const TAG = 'PersonDetector';
 
@@ -102,4 +103,68 @@ export function decideTransition(
   }
   // 无人但未过冷却 / 本就无人 → 不变
   return { eventType: null, newActive: state.active, newLastSeenAt: state.lastSeenAt };
+}
+
+/** cams 应用专属 SEI UUID(16 字节)。客户端靠它识别我们的 SEI。 */
+export const SEI_UUID_BYTES: Uint8Array = new Uint8Array([
+  0x43, 0x41, 0x4D, 0x53, 0x70, 0x31, 0x30, 0x30,
+  0x30, 0x30, 0x30, 0x30, 0x2D, 0x30, 0x30, 0x30,
+]);  // "CAMSp10000000-000" 的 ASCII(spec §8.2)
+
+/**
+ * 把检测帧像素坐标归一化为 [0,1]。
+ * 返回 [left, top, width, height] 均除以对应维度。spec §8.3。
+ */
+export function normalizeBox(
+  bounds: { left: number; top: number; width: number; height: number },
+  frameSize: { width: number; height: number }
+): [number, number, number, number] {
+  return [
+    bounds.left / frameSize.width,
+    bounds.top / frameSize.height,
+    bounds.width / frameSize.width,
+    bounds.height / frameSize.height,
+  ];
+}
+
+/**
+ * 构造 user_data_unregistered SEI NALU(Annex-B 格式)。
+ * 结构: [00 00 00 01][06][05][len][UUID(16)][userData][80]
+ * payloadSize 单字节处理(假设 JSON+UUID < 256B;检测场景通常 <100B)。
+ * spec §8.6。
+ */
+export function buildSeiPayload(snapshot: DetectionSnapshot): Uint8Array {
+  const box: number[][] = snapshot.persons.map(p => {
+    const n = normalizeBox(p.bounds, snapshot.frameSize);
+    return [n[0], n[1], n[2], n[3]];
+  });
+  const json = JSON.stringify({
+    v: 1,
+    t: snapshot.timestamp,
+    ev: snapshot.eventType,
+    n: snapshot.persons.length,
+    best: snapshot.bestConfidence,    // 复用快照已算好的值,单一来源
+    box,
+  });
+  // ★ verified API: encodeInto returns Uint8Array
+  const userData: Uint8Array = new util.TextEncoder().encodeInto(json);
+
+  const payloadSize = 16 + userData.length;
+  if (payloadSize > 254) {
+    console.warn(`${TAG} buildSeiPayload: payload ${payloadSize} >254,需多字节 size 编码(检测场景不应发生)`);
+  }
+
+  // [start(4)] [nal_hdr(1)] [pt(1)] [size(1)] [uuid(16)] [userData] [trailing(1)]
+  const seiBody = new Uint8Array(3 + 16 + userData.length + 1);
+  seiBody[0] = 0x06;                  // SEI
+  seiBody[1] = 0x05;                  // user_data_unregistered
+  seiBody[2] = payloadSize;           // 单字节 size
+  seiBody.set(SEI_UUID_BYTES, 3);
+  seiBody.set(userData, 3 + 16);
+  seiBody[seiBody.length - 1] = 0x80; // rbsp_trailing_bits
+
+  const nal = new Uint8Array(4 + seiBody.length);
+  nal.set([0, 0, 0, 1], 0);           // Annex-B start code
+  nal.set(seiBody, 4);
+  return nal;
 }
