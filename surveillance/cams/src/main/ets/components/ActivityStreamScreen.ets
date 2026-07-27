@@ -420,9 +420,9 @@ export struct ActivityStreamScreen {
     const d = new Date(evt.timestamp);
     const time = `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}:${d.getSeconds().toString().padStart(2, '0')}`;
     if (evt.type === 'leave') {
-      return `${time} · 人离开`;
+      return rstrOf(this, 'person_event_leave', time);
     }
-    return `${time} · 检测到 ${evt.personCount} 人 · ${(evt.bestConfidence * 100).toFixed(0)}%`;
+    return rstrOf(this, 'person_event_enter', time, evt.personCount.toString(), `${(evt.bestConfidence * 100).toFixed(0)}%`);
   }
 
   private activityCountText(): string {

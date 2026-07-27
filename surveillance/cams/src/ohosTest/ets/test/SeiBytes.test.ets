@@ -29,20 +29,15 @@ export default function seiBytesTest(): void {
       };
       const nal = buildSeiPayload(snapshot);
 
-      // Annex-B start code
-      expect(nal[0]).assertEqual(0);
-      expect(nal[1]).assertEqual(0);
-      expect(nal[2]).assertEqual(0);
-      expect(nal[3]).assertEqual(1);
-      // nal_unit_type = 6 (SEI),取首字节低 5 位
-      expect(nal[4] & 0x1F).assertEqual(6);
+      // 原始 NALU(无 Annex-B 起始码):第一字节即 nal_unit_type=6 的头字节 0x06
+      expect(nal[0] & 0x1F).assertEqual(6);
       // payloadType = 5 (user_data_unregistered)
-      expect(nal[5]).assertEqual(5);
+      expect(nal[1]).assertEqual(5);
       // 末字节 rbsp_trailing_bits = 0x80
       expect(nal[nal.length - 1]).assertEqual(0x80);
 
       // UUID 正确写入(payloadSize 字节之后)
-      const uuidStart = 7;  // 4(start)+1(nal_hdr)+1(pt)+1(size)+0
+      const uuidStart = 3;  // 1(nal_hdr)+1(pt)+1(size)+0
       for (let i = 0; i < 16; i++) {
         expect(nal[uuidStart + i]).assertEqual(SEI_UUID_BYTES[i]);
       }

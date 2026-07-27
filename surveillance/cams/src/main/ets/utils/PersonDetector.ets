@@ -111,11 +111,11 @@ export function decideTransition(
   return { eventType: null, newActive: state.active, newLastSeenAt: state.lastSeenAt };
 }
 
-/** cams 应用专属 SEI UUID(16 字节)。客户端靠它识别我们的 SEI。 */
+/** cams 应用专属 SEI UUID(16 字节,spec §8.2 UUID 前 16 字符的 ASCII)。客户端靠它识别我们的 SEI。 */
 export const SEI_UUID_BYTES: Uint8Array = new Uint8Array([
   0x43, 0x41, 0x4D, 0x53, 0x70, 0x31, 0x30, 0x30,
-  0x30, 0x30, 0x30, 0x30, 0x2D, 0x30, 0x30, 0x30,
-]);  // "CAMSp10000000-000" 的 ASCII(spec §8.2)
+  0x30, 0x30, 0x30, 0x30, 0x30, 0x2D, 0x30, 0x30,
+]);  // "CAMSp10000000-00" 的 ASCII(spec §8.2)
 
 /**
  * 把检测帧像素坐标归一化为 [0,1]。
@@ -134,8 +134,13 @@ export function normalizeBox(
 }
 
 /**
- * 构造 user_data_unregistered SEI NALU(Annex-B 格式)。
- * 结构: [00 00 00 01][06][05][len][UUID(16)][userData][80]
+ * 构造 user_data_unregistered SEI NALU。
+ * 结构: [06][05][len][UUID(16)][userData][80]
+ *
+ * 返回**原始 NALU**(无 Annex-B 起始码),与现有 parseAnnexBNalu 路径产出的其他
+ * NALU 形态一致 —— CameraStreamManager.routeNalu 直接喂给 sendH264Data,后者按
+ * nalu[0]&0x1F 识别类型,因此 NALU 第一字节必须是 nal_unit_type=6 的头字节 0x06。
+ * 若带 00 00 00 01 前缀,nalu[0]=0x00 → 类型被误判为 0,SEI 会被丢弃/损坏。
  * payloadSize 单字节处理(假设 JSON+UUID < 256B;检测场景通常 <100B)。
  * spec §8.6。
  */
@@ -160,18 +165,14 @@ export function buildSeiPayload(snapshot: DetectionSnapshot): Uint8Array {
     console.warn(`${TAG} buildSeiPayload: payload ${payloadSize} >254,需多字节 size 编码(检测场景不应发生)`);
   }
 
-  // [start(4)] [nal_hdr(1)] [pt(1)] [size(1)] [uuid(16)] [userData] [trailing(1)]
-  const seiBody = new Uint8Array(3 + 16 + userData.length + 1);
-  seiBody[0] = 0x06;                  // SEI
-  seiBody[1] = 0x05;                  // user_data_unregistered
-  seiBody[2] = payloadSize;           // 单字节 size
-  seiBody.set(SEI_UUID_BYTES, 3);
-  seiBody.set(userData, 3 + 16);
-  seiBody[seiBody.length - 1] = 0x80; // rbsp_trailing_bits
-
-  const nal = new Uint8Array(4 + seiBody.length);
-  nal.set([0, 0, 0, 1], 0);           // Annex-B start code
-  nal.set(seiBody, 4);
+  // [nal_hdr(1)] [pt(1)] [size(1)] [uuid(16)] [userData] [trailing(1)]
+  const nal = new Uint8Array(3 + 16 + userData.length + 1);
+  nal[0] = 0x06;                  // SEI nal_unit_type=6
+  nal[1] = 0x05;                  // user_data_unregistered
+  nal[2] = payloadSize;           // 单字节 size
+  nal.set(SEI_UUID_BYTES, 3);
+  nal.set(userData, 3 + 16);
+  nal[nal.length - 1] = 0x80;     // rbsp_trailing_bits
   return nal;
 }
 

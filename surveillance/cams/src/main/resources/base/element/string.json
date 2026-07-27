@@ -343,6 +343,8 @@
     { "name": "person_event_log", "value": "侦测事件" },
     { "name": "person_no_events", "value": "暂无事件" },
     { "name": "person_event_meta", "value": "置信度 %s · %s" },
+    { "name": "person_event_enter", "value": "%s · 检测到 %s 人 · %s" },
+    { "name": "person_event_leave", "value": "%s · 人离开" },
     { "name": "scan_to_connect", "value": "扫码连接" },
 
     { "name": "ipcam_uptime", "value": "运行时长" },

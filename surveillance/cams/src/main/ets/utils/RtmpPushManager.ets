@@ -826,6 +826,18 @@ export class RtmpPushManager {
       }
 
       this.sendVideoNalu(nalu, timestampMs, isKeyFrame);
+      return;
+    }
+
+    // 非 VCL NALU(如 SEI nal_type=6):作为非关键帧视频 tag 转发,
+    // 让客户端能从流中解析人形检测元数据(spec §8.5)。忽略其他罕见类型。
+    if (naluType === 6) {
+      if (!this.hasFirstTimestamp) {
+        this.startPts = pts;
+        this.hasFirstTimestamp = true;
+      }
+      const timestampMs = Math.floor((pts - this.startPts) / 1000000) & 0x7FFFFFFF;
+      this.sendVideoNalu(nalu, timestampMs, false);
     }
   }
 

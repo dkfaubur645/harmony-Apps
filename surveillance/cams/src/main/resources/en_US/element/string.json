@@ -366,6 +366,8 @@
     { "name": "person_event_log", "value": "Detection Events" },
     { "name": "person_no_events", "value": "No events yet" },
     { "name": "person_event_meta", "value": "Confidence %s · %s" },
+    { "name": "person_event_enter", "value": "%s · %s person(s) detected · %s" },
+    { "name": "person_event_leave", "value": "%s · person left" },
     { "name": "scan_to_connect", "value": "Scan to connect" },
     { "name": "dialog_feedback_title", "value": "App Feedback" },
     { "name": "dialog_feedback_message", "value": "Thanks for your continued support! If you enjoy the app, please consider leaving us a rating." },
