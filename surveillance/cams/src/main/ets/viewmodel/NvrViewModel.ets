@@ -3,6 +3,7 @@ import { promptAction } from '@kit.ArkUI';
 import { image } from '@kit.ImageKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { CameraDevice, createCameraDevice } from '../model/CameraDevice';
+import { RtmpSettingItem } from '../components/RtmpSettingsManagerScreen';
 import { rstr, rstrNum } from '../utils/I18nUtils';
 import { RecordingFile, createRecordingFile } from '../model/RecordingFile';
 import { DatabaseHelper } from '../utils/DatabaseHelper';
@@ -755,6 +756,50 @@ export class NvrViewModel {
   async onRtmpAutoStreamChange(v: boolean): Promise<void> {
     this.uiState.settings.rtmpAutoStreamEnabled = v;
     await this.prefs.putBoolean('rtmp_auto_stream', v);
+  }
+
+  /* RTMP Settings List CRUD */
+  async loadRtmpSettingsList(): Promise<RtmpSettingItem[]> {
+    const json = await this.prefs.getString('rtmp_settings_list', '[]');
+    try {
+      return JSON.parse(json) as RtmpSettingItem[];
+    } catch (e) {
+      console.error(`loadRtmpSettingsList parse failed: ${(e as Error).message}`);
+      return [];
+    }
+  }
+
+  async getSelectedRtmpSettingId(): Promise<string> {
+    return await this.prefs.getString('rtmp_settings_selected_id', '');
+  }
+
+  async saveRtmpSettingsList(items: RtmpSettingItem[]): Promise<void> {
+    await this.prefs.putString('rtmp_settings_list', JSON.stringify(items));
+  }
+
+  async addRtmpSetting(name: string, url: string): Promise<RtmpSettingItem> {
+    const items = await this.loadRtmpSettingsList();
+    const newItem: RtmpSettingItem = { id: generateUUID(), name, url };
+    items.push(newItem);
+    await this.saveRtmpSettingsList(items);
+    return newItem;
+  }
+
+  async deleteRtmpSetting(id: string): Promise<void> {
+    let items = await this.loadRtmpSettingsList();
+    items = items.filter((item: RtmpSettingItem) => item.id !== id);
+    await this.saveRtmpSettingsList(items);
+    const selectedId = await this.getSelectedRtmpSettingId();
+    if (selectedId === id) {
+      await this.prefs.putString('rtmp_settings_selected_id', '');
+    }
+  }
+
+  async selectRtmpSetting(item: RtmpSettingItem): Promise<void> {
+    await this.prefs.putString('rtmp_settings_selected_id', item.id);
+    // Apply to active settings
+    this.uiState.settings.rtmpUrlInput = item.url;
+    await this.prefs.putString('rtmp_push_url', item.url);
   }
 
   async onBgPlaybackChange(v: boolean): Promise<void> {

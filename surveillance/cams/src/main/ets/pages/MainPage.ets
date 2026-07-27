@@ -13,6 +13,7 @@ import { BrowseScreen } from '../components/BrowseScreen';
 import { ActivityStreamScreen } from '../components/ActivityStreamScreen';
 import { SnapshotScreen } from '../components/SnapshotScreen';
 import { SettingsHomeScreen } from '../components/SettingsHomeScreen';
+import { RtmpSettingsManagerScreen, RtmpSettingItem } from '../components/RtmpSettingsManagerScreen';
 import { RecordingPreviewDialog, DeleteSnapshotConfirmDialog, ConfirmActionDialog, SetPinDialog, FeedbackDialog, SnapshotViewerDialog } from '../components/NvrDialogComponents';
 import { NvrUiState, copyUiState } from '../viewmodel/NvrUiState';
 
@@ -102,6 +103,12 @@ struct MainPage {
   @State showSetPinDialog: boolean = false;
   @State pendingClearRecordingsConfirm: boolean = false;
   @State showFeedbackDialog: boolean = false;
+  @State showRtmpSettingsManager: boolean = false;
+  @State showRtmpAddDialog: boolean = false;
+  @State rtmpAddName: string = '';
+  @State rtmpAddUrl: string = '';
+  @State rtmpSettingsList: RtmpSettingItem[] = [];
+  @State rtmpSettingsSelectedId: string = '';
   @State viewingSnapshotIndex: number = -1;
   @State viewingSnapshotList: RecordingFile[] = [];
   private pollTimerId: number = -1;
@@ -472,7 +479,15 @@ struct MainPage {
                     onRtmpAutoStreamChange: (v: boolean) => { this.vm?.onRtmpAutoStreamChange(v); this.syncState(); },
                     onBgPlaybackChange: (v: boolean) => { this.vm?.onBgPlaybackChange(v); this.syncState(); },
                     onClearRecordings: () => { this.pendingClearRecordingsConfirm = true; },
-                    onManageRtmpSettings: () => safeShowToast(rstrOf(this, 'toast_rtmp_configure_hint')),
+                    onManageRtmpSettings: () => {
+                      this.vm?.loadRtmpSettingsList().then((items: RtmpSettingItem[]) => {
+                        this.rtmpSettingsList = items;
+                        this.vm?.getSelectedRtmpSettingId().then((id: string) => {
+                          this.rtmpSettingsSelectedId = id;
+                          this.showRtmpSettingsManager = true;
+                        });
+                      });
+                    },
                     appLockEnabled: this.uiState.appLockEnabled ?? false,
                     onAppLockChange: (enabled: boolean) => {
                       if (enabled) {
@@ -671,6 +686,143 @@ struct MainPage {
           initialIndex: this.viewingSnapshotIndex,
           onDismiss: () => { this.viewingSnapshotIndex = -1; },
         })
+      }
+
+      if (this.showRtmpSettingsManager) {
+        RtmpSettingsManagerScreen({
+          items: this.rtmpSettingsList,
+          selectedId: this.rtmpSettingsSelectedId,
+          bgColor: this.colors.background,
+          surfaceColor: this.colors.surface,
+          surfaceVariantColor: this.colors.surfaceVariant,
+          onSurfaceColor: this.colors.onSurface,
+          onSurfaceVariantColor: this.colors.onSurfaceVariant,
+          accentColor: this.colors.primary,
+          onPrimaryColor: this.colors.onPrimary,
+          outlineVariantColor: this.colors.outlineVariant,
+          onBack: () => { this.showRtmpSettingsManager = false; },
+          onSelect: (item: RtmpSettingItem) => {
+            this.vm?.selectRtmpSetting(item).then(() => {
+              this.rtmpSettingsSelectedId = item.id;
+              safeShowToast(rstrOf(this, 'toast_rtmp_setting_selected'));
+              this.syncState();
+            });
+          },
+          onAdd: () => {
+            this.showRtmpSettingsManager = false;
+            this.showRtmpAddDialog = true;
+          },
+          onDelete: (item: RtmpSettingItem) => {
+            this.vm?.deleteRtmpSetting(item.id).then(() => {
+              this.rtmpSettingsList = this.rtmpSettingsList.filter((i: RtmpSettingItem) => i.id !== item.id);
+              if (this.rtmpSettingsSelectedId === item.id) {
+                this.rtmpSettingsSelectedId = '';
+              }
+              safeShowToast(rstrOf(this, 'toast_rtmp_setting_deleted'));
+              this.syncState();
+            });
+          },
+        })
+      }
+
+      if (this.showRtmpAddDialog) {
+        Column() {
+          Column() {
+            Text($r('app.string.rtmp_add_title'))
+              .fontSize(20)
+              .fontColor(this.colors.onSurface)
+              .fontWeight(FontWeight.Bold)
+              .margin({ bottom: 20 })
+
+            Text($r('app.string.rtmp_setting_name'))
+              .fontSize(14)
+              .fontColor(this.colors.onSurfaceVariant)
+              .width('100%')
+              .textAlign(TextAlign.Start)
+            TextInput({ text: this.rtmpAddName, placeholder: $r('app.string.rtmp_setting_name_hint') })
+              .fontSize(14)
+              .fontColor(this.colors.onSurface)
+              .placeholderColor(this.colors.placeholderColor)
+              .backgroundColor(this.colors.surfaceVariant)
+              .borderRadius(8)
+              .width('100%')
+              .margin({ top: 6, bottom: 16 })
+              .onChange((v: string) => { this.rtmpAddName = v; })
+
+            Text($r('app.string.rtmp_setting_url'))
+              .fontSize(14)
+              .fontColor(this.colors.onSurfaceVariant)
+              .width('100%')
+              .textAlign(TextAlign.Start)
+            TextInput({ text: this.rtmpAddUrl, placeholder: $r('app.string.rtmp_setting_url_hint') })
+              .fontSize(14)
+              .fontColor(this.colors.onSurface)
+              .placeholderColor(this.colors.placeholderColor)
+              .backgroundColor(this.colors.surfaceVariant)
+              .borderRadius(8)
+              .width('100%')
+              .margin({ top: 6, bottom: 24 })
+              .onChange((v: string) => { this.rtmpAddUrl = v; })
+
+            Row({ space: 12 }) {
+              Text($r('app.string.rtmp_setting_cancel'))
+                .fontSize(16)
+                .fontColor(this.colors.onSurfaceVariant)
+                .fontWeight(FontWeight.Medium)
+                .layoutWeight(1)
+                .textAlign(TextAlign.Center)
+                .padding({ top: 12, bottom: 12 })
+                .borderRadius(12)
+                .backgroundColor(this.colors.surfaceVariant)
+                .onClick(() => {
+                  this.showRtmpAddDialog = false;
+                  this.rtmpAddName = '';
+                  this.rtmpAddUrl = '';
+                  this.showRtmpSettingsManager = true;
+                })
+
+              Text($r('app.string.rtmp_setting_save'))
+                .fontSize(16)
+                .fontColor(this.colors.onPrimary)
+                .fontWeight(FontWeight.Bold)
+                .layoutWeight(1)
+                .textAlign(TextAlign.Center)
+                .padding({ top: 12, bottom: 12 })
+                .borderRadius(12)
+                .backgroundColor(this.colors.primary)
+                .onClick(() => {
+                  const name = this.rtmpAddName.trim();
+                  const url = this.rtmpAddUrl.trim();
+                  if (!name) {
+                    safeShowToast(rstrOf(this, 'toast_rtmp_name_required'));
+                    return;
+                  }
+                  if (!url) {
+                    safeShowToast(rstrOf(this, 'toast_rtmp_url_required'));
+                    return;
+                  }
+                  this.vm?.addRtmpSetting(name, url).then((newItem: RtmpSettingItem) => {
+                    this.rtmpSettingsList = [...this.rtmpSettingsList, newItem];
+                    this.showRtmpAddDialog = false;
+                    this.rtmpAddName = '';
+                    this.rtmpAddUrl = '';
+                    this.showRtmpSettingsManager = true;
+                    safeShowToast(rstrOf(this, 'toast_rtmp_setting_saved'));
+                  });
+                })
+            }
+            .width('100%')
+          }
+          .width('85%')
+          .padding(24)
+          .borderRadius(20)
+          .backgroundColor(this.colors.surface)
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+        .backgroundColor('#99000000')
       }
     }
     .width('100%')
