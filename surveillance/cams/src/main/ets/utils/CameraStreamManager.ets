@@ -2,13 +2,17 @@ import { camera } from '@kit.CameraKit';
 import { common, abilityAccessCtrl, Permissions } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { image } from '@kit.ImageKit';
-import { PersonDetector } from './PersonDetector';
+import { PersonDetector, buildSeiPayload } from './PersonDetector';
+import { DetectedPerson, PersonDetectorEvent, PersonEventLog, DetectionSnapshot } from './DetectionTypes';
 import { RtspServer } from './RtspServer';
 import { RtmpPushManager, RtmpPushConfig, parseRtmpUrl, RtmpPushStatus } from './RtmpPushManager';
 import { PHONE_RTSP_PORT } from './NetworkUtils';
 import { rstr, rstrNum } from './I18nUtils';
 import { createEncoder, startEncoder, stopEncoder, releaseEncoder, EncodedFrame,
   createAudioEncoder, startAudioEncoder, stopAudioEncoder, releaseAudioEncoder, setAudioEncoderMuted, AacFrame } from 'librtspencoder.so';
+
+// 重新导出检测类型,便于下游(ActivityStreamScreen 等)从本模块统一 import。
+export type { PersonEventLog, DetectedPerson } from './DetectionTypes';
 
 const TAG = 'CameraStreamManager';
 
@@ -20,16 +24,13 @@ export interface StreamStatus {
   clientCount: number;
   personDetected: boolean;
   personEvents: PersonEventLog[];
+  persons: DetectedPerson[];                              // 叠加框(UI 坐标映射前)
+  detectionFrameSize: { width: number; height: number };  // 检测帧尺寸,坐标映射用
+  lastEventAt: number;                                    // 最近一次 enter/leave 时间
   torchSupported: boolean;
   zoomMin: number;
   zoomMax: number;
   audioMuted: boolean;
-}
-
-export interface PersonEventLog {
-  timestamp: number;
-  confidence: number;
-  bounds: string;
 }
 
 export interface VideoConfig {
@@ -60,8 +61,9 @@ export class CameraStreamManager {
   private previewReady: boolean = false;
   private statusCallback: ((status: StreamStatus) => void) | null = null;
   private personDetectionEnabled: boolean = false;
-  private personEvents: PersonEventLog[] = [];
-  private personDetected: boolean = false;
+  private personDetected: boolean = false;  // legacy write-only (stop/pause);reads 一律走 buildStatus 的 detState
+  private lastSeiAt: number = 0;
+  private readonly SEI_INTERVAL_MS: number = 500;
   private pausedForBackground: boolean = false;
   private imageReceiver: image.ImageReceiver | null = null;
   private detectionPreviewOutput: camera.PreviewOutput | null = null;
@@ -82,6 +84,17 @@ export class CameraStreamManager {
     this.rtspServer = new RtspServer(PHONE_RTSP_PORT);
     this.rtspServer.setOnClientCountChange((count: number) => {
       this.notifyStatus();
+    });
+    // 检测事件回调:enter/leave 广播 RTSP,并触发 StreamStatus 刷新(spec §8.5/§9.1)。
+    this.personDetector.onEvent((e: PersonDetectorEvent) => {
+      if (e.type === 'enter' || e.type === 'leave') {
+        const payload = JSON.stringify({
+          v: 1, t: e.timestamp, ev: e.type,
+          n: e.persons.length, best: e.bestConfidence.toFixed(2),
+        });
+        this.rtspServer.broadcastNotification('person_detected', payload);
+      }
+      this.notifyStatus();   // 触发 StreamStatus 刷新(含 persons/detectionFrameSize)
     });
   }
 
@@ -294,7 +307,7 @@ export class CameraStreamManager {
   }
 
   getPersonEvents(): PersonEventLog[] {
-    return this.personEvents;
+    return this.personDetector.getRecentEvents();
   }
 
   isFrontCamera(): boolean {
@@ -467,14 +480,18 @@ export class CameraStreamManager {
 
   private buildStatus(statusText: string): StreamStatus {
     const clientCount = this.streamMode === 'rtsp' ? this.rtspServer.getClientCount() : 0;
+    const detState = this.personDetector.getState();
     return {
       isStreaming: this.streaming,
       isPreviewReady: this.previewReady,
       isPreviewRunning: this.previewReady && !this.previewPaused,
       statusText: statusText,
       clientCount: clientCount,
-      personDetected: this.personDetected,
-      personEvents: this.personEvents,
+      personDetected: this.personDetectionEnabled ? detState.active : false,
+      personEvents: this.personDetector.getRecentEvents(),
+      persons: detState.persons,
+      detectionFrameSize: detState.frameSize,
+      lastEventAt: detState.lastChangeAt,
       torchSupported: this.torchSupported,
       zoomMin: this.zoomRange[0],
       zoomMax: this.zoomRange[1],
@@ -1087,9 +1104,40 @@ export class CameraStreamManager {
     }
   }
 
+  /** 统一 RTSP/RTMP NALU 路由(spec §8.4)。 */
+  private routeNalu(nalu: Uint8Array, pts: number, _isKey: boolean): void {
+    if (this.streamMode === 'rtmp' && this.rtmpPushManager) {
+      this.rtmpPushManager.sendH264Data(nalu, pts);
+    } else {
+      this.rtspServer.sendH264Data(nalu, pts);
+    }
+  }
+
+  private shouldInjectSei(snapshot: DetectionSnapshot): boolean {
+    const now = Date.now();
+    if (snapshot.eventType === 'enter' || snapshot.eventType === 'leave') {
+      return now - this.lastSeiAt >= 100;   // 状态翻转立即注入,最小 100ms 防抖
+    }
+    return now - this.lastSeiAt >= this.SEI_INTERVAL_MS;
+  }
+
+  private buildDetectionSei(snapshot: DetectionSnapshot): Uint8Array {
+    const nal = buildSeiPayload(snapshot);
+    this.lastSeiAt = Date.now();
+    return nal;
+  }
+
   private onEncodedFrame(frame: EncodedFrame): void {
     const data = new Uint8Array(frame.data);
     console.info(`${TAG} onEncodedFrame: size=${data.length}, pts=${frame.pts}, isKeyFrame=${frame.isKeyFrame}, flags=${frame.flags}`);
+
+    // 检测元数据 SEI 注入(若有 pending 快照,spec §8.4)
+    const snapshot = this.personDetector.currentSnapshot();
+    if (snapshot && this.shouldInjectSei(snapshot)) {
+      const sei = this.buildDetectionSei(snapshot);
+      this.routeNalu(sei, frame.pts, false);   // SEI 非关键帧
+    }
+
     this.parseAndSendNalu(data, frame.pts, frame.isKeyFrame);
   }
 
