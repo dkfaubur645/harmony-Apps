@@ -2,7 +2,7 @@ import { camera } from '@kit.CameraKit';
 import { common, abilityAccessCtrl, Permissions } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { image } from '@kit.ImageKit';
-import { objectDetection, visionBase } from '@kit.CoreVisionKit';
+import { PersonDetector } from './PersonDetector';
 import { RtspServer } from './RtspServer';
 import { RtmpPushManager, RtmpPushConfig, parseRtmpUrl, RtmpPushStatus } from './RtmpPushManager';
 import { PHONE_RTSP_PORT } from './NetworkUtils';
@@ -65,9 +65,7 @@ export class CameraStreamManager {
   private pausedForBackground: boolean = false;
   private imageReceiver: image.ImageReceiver | null = null;
   private detectionPreviewOutput: camera.PreviewOutput | null = null;
-  private detector: objectDetection.ObjectDetector | null = null;
-  private lastDetectionTimeMs: number = 0;
-  private detectionThrottleMs: number = 1000;
+  private personDetector!: PersonDetector;
   private imageArrivalCount: number = 0;
 
   private width: number = 640;
@@ -80,6 +78,7 @@ export class CameraStreamManager {
 
   constructor(context: common.Context) {
     this.context = context;
+    this.personDetector = new PersonDetector(this.context);
     this.rtspServer = new RtspServer(PHONE_RTSP_PORT);
     this.rtspServer.setOnClientCountChange((count: number) => {
       this.notifyStatus();
@@ -209,41 +208,88 @@ export class CameraStreamManager {
     }
   }
 
-  setPersonDetectionEnabled(enabled: boolean): void {
+  async setPersonDetectionEnabled(enabled: boolean): Promise<void> {
+    if (this.personDetectionEnabled === enabled) return;    // 幂等
     this.personDetectionEnabled = enabled;
-    console.info(`${TAG} setPersonDetectionEnabled: ${enabled}, streaming=${this.streaming}`);
+    console.info(`${TAG} setPersonDetectionEnabled: ${enabled}, previewReady=${this.previewReady}`);
+
     if (enabled) {
-      this.initDetector().catch((e: Error) => {
-        console.error(`${TAG} setPersonDetectionEnabled: initDetector failed: ${e.message}`);
-      });
+      await this.personDetector.setEnabled(true);
+      if (this.previewReady && !this.detectionPreviewOutput) {
+        await this.attachDetectionChannel();
+      }
+      // attach 失败(双输出不支持)需降级,否则破坏强不变量
+      if (this.previewReady && !this.detectionPreviewOutput) {
+        console.warn(`${TAG} setPersonDetectionEnabled: attach failed,降级禁用检测`);
+        this.personDetectionEnabled = false;
+        await this.personDetector.setEnabled(false);
+      }
     } else {
-      this.personDetected = false;
-      this.destroyDetector();
+      await this.personDetector.setEnabled(false);
+      if (this.detectionPreviewOutput) {
+        await this.detachDetectionChannel();
+      }
     }
+    this.assertDetectionInvariant('setPersonDetectionEnabled');
     this.notifyStatus();
   }
 
-  async initDetector(): Promise<void> {
-    if (this.detector) {
-      return;
-    }
+  private pickDetectionProfile(
+    supported: camera.Profile[],
+    main: { w: number; h: number }
+  ): camera.Profile {
+    const TARGET_SHORT = 640;
+    const sameAspect = supported.filter((p: camera.Profile) => {
+      const r = Math.min(p.size.width, p.size.height) / Math.max(p.size.width, p.size.height);
+      const m = Math.min(main.w, main.h) / Math.max(main.w, main.h);
+      return Math.abs(r - m) < 0.02;
+    });
+    const pool = sameAspect.length > 0 ? sameAspect : supported;
+    return pool.slice().sort((a: camera.Profile, b: camera.Profile) => {
+      const sa = Math.min(a.size.width, a.size.height);
+      const sb = Math.min(b.size.width, b.size.height);
+      return Math.abs(sa - TARGET_SHORT) - Math.abs(sb - TARGET_SHORT);
+    })[0] ?? supported[0];
+  }
+
+  private async ensureDetectionChannel(
+    outputCapability: camera.CameraOutputCapability,
+    mainProfile: camera.Profile
+  ): Promise<void> {
     try {
-      this.detector = await objectDetection.ObjectDetector.create();
+      const detProfile = this.pickDetectionProfile(
+        outputCapability.previewProfiles,
+        { w: mainProfile.size.width, h: mainProfile.size.height }
+      );
+      const detW = detProfile.size.width;
+      const detH = detProfile.size.height;
+      this.imageReceiver = image.createImageReceiver(
+        { width: detW, height: detH }, image.ImageFormat.JPEG, 8);
+      const receiverSurfaceId = await this.imageReceiver.getReceivingSurfaceId();
+      this.detectionPreviewOutput =
+        this.cameraManager.createPreviewOutput(detProfile, receiverSurfaceId);
+      this.imageReceiver.on('imageArrival', () => {
+        this.imageArrivalCount++;
+        if (this.imageReceiver) {
+          this.personDetector.handleFrame(this.imageReceiver);
+        }
+      });
+      console.info(`${TAG} ensureDetectionChannel: ${detW}x${detH}, surfaceId=${receiverSurfaceId}`);
     } catch (e) {
-      console.error(`${TAG} initDetector failed: ${(e as Error).message}`);
-      this.detector = null;
+      console.warn(`${TAG} ensureDetectionChannel failed: ${(e as Error).message}`);
+      this.imageReceiver = null;
+      this.detectionPreviewOutput = null;
     }
   }
 
-  async destroyDetector(): Promise<void> {
-    if (this.detector) {
-      try {
-        await this.detector.destroy();
-        console.info(`${TAG} destroyDetector: ObjectDetector destroyed`);
-      } catch (e) {
-        console.error(`${TAG} destroyDetector failed: ${(e as Error).message}`);
-      }
-      this.detector = null;
+  private assertDetectionInvariant(site: string): void {
+    const ok = (this.detectionPreviewOutput !== null) === this.personDetectionEnabled
+            && (this.imageReceiver !== null) === this.personDetectionEnabled;
+    if (!ok) {
+      console.warn(`${TAG} invariant VIOLATION at ${site}: ` +
+        `detectionPreviewOutput=${this.detectionPreviewOutput !== null}, ` +
+        `imageReceiver=${this.imageReceiver !== null}, ` +
+        `personDetectionEnabled=${this.personDetectionEnabled}`);
     }
   }
 
@@ -533,31 +579,13 @@ export class CameraStreamManager {
       this.previewOutput = this.cameraManager.createPreviewOutput(previewProfile, previewSurfaceId);
       console.info(`${TAG} initPreview: PreviewOutput created`);
 
-      // Create ImageReceiver for person detection (dual-channel preview)
-      const detWidth = 320;
-      const detHeight = 240;
-      try {
-        console.info(`${TAG} initPreview: creating ImageReceiver ${detWidth}x${detHeight}...`);
-        this.imageReceiver = image.createImageReceiver(
-          { width: detWidth, height: detHeight },
-          image.ImageFormat.JPEG, 8);
-        const receiverSurfaceId = await this.imageReceiver.getReceivingSurfaceId();
-        console.info(`${TAG} initPreview: ImageReceiver surfaceId=${receiverSurfaceId}`);
-
-        const detPreviewProfile = outputCapability.previewProfiles.find((p: camera.Profile) => {
-          return p.size.width === detWidth && p.size.height === detHeight;
-        }) ?? outputCapability.previewProfiles[0];
-        this.detectionPreviewOutput = this.cameraManager.createPreviewOutput(detPreviewProfile, receiverSurfaceId);
-        console.info(`${TAG} initPreview: detection PreviewOutput created`);
-
-        this.imageReceiver.on('imageArrival', () => {
-          this.imageArrivalCount++;
-          this.onDetectionFrame();
-        });
-      } catch (e) {
-        console.warn(`${TAG} initPreview: ImageReceiver creation failed (detection disabled): ${(e as Error).message}`);
+      // 仅当人形检测已开启时才建检测通道,避免未开启时白白消耗 CPU/内存(spec §7.2)。
+      if (this.personDetectionEnabled) {
+        await this.ensureDetectionChannel(outputCapability, previewProfile);
+      } else {
         this.imageReceiver = null;
         this.detectionPreviewOutput = null;
+        console.info(`${TAG} initPreview: detection channel skipped (personDetection disabled)`);
       }
 
       console.info(`${TAG} initPreview: creating VideoSession...`);
@@ -713,7 +741,7 @@ export class CameraStreamManager {
       }
 
       if (this.personDetectionEnabled) {
-        await this.initDetector();
+        await this.personDetector.setEnabled(true);
         console.info(`${TAG} startStream: person detection enabled`);
       } else {
         console.info(`${TAG} startStream: person detection NOT enabled`);
@@ -736,7 +764,8 @@ export class CameraStreamManager {
       this.pausedForBackground = false;
 
       this.personDetected = false;
-      await this.destroyDetector();
+      // 检测通道由 setPersonDetectionEnabled 的 attach/detach 管理,与推流解耦(spec §7.4)。
+      // 此处不再销毁检测器:推流停了但 preview 还在,检测应继续工作。
 
       this.stopAudio();
       stopEncoder();
@@ -912,7 +941,7 @@ export class CameraStreamManager {
 
       // Step 5: Re-enable person detection if needed
       if (this.personDetectionEnabled) {
-        await this.initDetector();
+        await this.personDetector.setEnabled(true);
         console.info(`${TAG} resumeStream: person detection re-enabled`);
       }
 
@@ -924,128 +953,51 @@ export class CameraStreamManager {
     }
   }
 
-  private async onDetectionFrame(): Promise<void> {
-    if (!this.imageReceiver) {
+  private async attachDetectionChannel(): Promise<void> {
+    if (!this.session || !this.cameraInput || !this.previewOutput || this.detectionPreviewOutput) {
       return;
     }
+    const cams = this.cameraManager.getSupportedCameras();
+    if (cams.length === 0) return;
+    const dev = this.useFrontCamera ? cams[cams.length - 1] : cams[0];
+    const cap = this.cameraManager.getSupportedOutputCapability(dev, camera.SceneMode.NORMAL_VIDEO);
+    const mainProfile = cap.previewProfiles.find((p: camera.Profile) =>
+      p.size.width === this.width && p.size.height === this.height) ?? cap.previewProfiles[0];
 
-    const now = Date.now();
-    const shouldDetect = this.personDetectionEnabled && this.detector !== null &&
-      (now - this.lastDetectionTimeMs >= this.detectionThrottleMs);
+    await this.ensureDetectionChannel(cap, mainProfile);
+    if (!this.detectionPreviewOutput) return;
 
-    if (!shouldDetect) {
-      // Keep draining the receiver so the buffer queue stays alive even when we skip.
-      try {
-        const imgObj = await this.imageReceiver.readNextImage();
-        if (imgObj) {
-          imgObj.release();
-        }
-      } catch (e) {
-        // ignore — frame not ready or already drained
-      }
-      return;
-    }
-
-    this.lastDetectionTimeMs = now;
-
-    let imgObj: image.Image | null = null;
-    let pixelMap: image.PixelMap | null = null;
-    try {
-      imgObj = await this.imageReceiver.readNextImage();
-      if (!imgObj) {
-        return;
-      }
-
-      // Although we request ComponentType.JPEG, the camera preview stream delivers raw
-      // YUV_420_SP (NV12). createImageSource()+createPixelMap() would try JPEG decoding
-      // and fail ("Decode image header failed"), so build the PixelMap directly from the
-      // YUV buffer with srcPixelFormat 8, stripping rowStride padding when present.
-      const component = await imgObj.getComponent(image.ComponentType.JPEG);
-      if (!component || !component.byteBuffer) {
-        return;
-      }
-      const frameW = imgObj.size.width;
-      const frameH = imgObj.size.height;
-      const rowStride = component.rowStride;
-
-      // YUV_420_SP needs width*height*1.5 bytes. If rowStride > width, strip the padding
-      // row-by-row into a compact buffer before creating the PixelMap.
-      const yuvBuf: ArrayBuffer = component.byteBuffer;
-      if (rowStride > frameW) {
-        const dstSize = Math.floor(frameW * frameH * 1.5);
-        const dst = new Uint8Array(dstSize);
-        const rows = Math.floor(frameH * 1.5);
-        for (let r = 0; r < rows; r++) {
-          const srcRow = new Uint8Array(yuvBuf, r * rowStride, frameW);
-          dst.set(srcRow, r * frameW);
-        }
-        pixelMap = await image.createPixelMap(dst.buffer, {
-          size: { width: frameW, height: frameH },
-          srcPixelFormat: 8,
-        });
-      } else {
-        pixelMap = await image.createPixelMap(yuvBuf, {
-          size: { width: frameW, height: frameH },
-          srcPixelFormat: 8,
-        });
-      }
-
-      const request: visionBase.Request = {
-        inputData: { pixelMap: pixelMap },
-      };
-
-      if (!this.detector) {
-        return;
-      }
-
-      const response = await this.detector.process(request);
-      const objCount = response?.objects?.length ?? 0;
-
-      if (objCount > 0) {
-        for (const obj of response.objects) {
-          const labels = obj.labels ?? [];
-          const isPerson = labels.includes(13) || labels.includes(8) || labels.includes(5);
-          if (isPerson) {
-            this.onPersonDetected(now, obj.score, obj.boundingBox);
-            break;
-          }
-        }
-      }
-    } catch (e) {
-      console.error(`${TAG} onDetectionFrame error: ${(e as BusinessError).code ?? ''} ${(e as Error).message ?? ''}`);
-    } finally {
-      if (imgObj) {
-        try { imgObj.release(); } catch (e) { /* ignore */ }
-      }
-      if (pixelMap) {
-        try { pixelMap.release(); } catch (e) { /* ignore */ }
-      }
-    }
+    const wasRunning = this.streaming;
+    try { await this.session.stop(); } catch (e) { /* ignore */ }
+    this.session.beginConfig();
+    this.session.addInput(this.cameraInput);
+    this.session.addOutput(this.previewOutput);
+    if (this.videoOutput) this.session.addOutput(this.videoOutput);   // ★ 推流中要保留
+    this.session.addOutput(this.detectionPreviewOutput);
+    await this.session.commitConfig();
+    if (wasRunning) await this.session.start();
+    console.info(`${TAG} attachDetectionChannel: session reconfigured`);
   }
 
-  private onPersonDetected(timestamp: number, confidence: number, bounds: visionBase.BoundingBox): void {
-    const boundsStr = `(${bounds.left},${bounds.top}),${bounds.width}x${bounds.height}`;
-    console.info(`${TAG} onPersonDetected: ts=${timestamp}, confidence=${confidence.toFixed(2)}, bounds=${boundsStr}`);
-
-    const log: PersonEventLog = {
-      timestamp: timestamp,
-      confidence: confidence,
-      bounds: boundsStr,
-    };
-    this.personEvents.unshift(log);
-    if (this.personEvents.length > 50) {
-      this.personEvents = this.personEvents.slice(0, 50);
+  private async detachDetectionChannel(): Promise<void> {
+    if (!this.session || !this.detectionPreviewOutput) return;
+    const wasRunning = this.streaming;
+    try { await this.session.stop(); } catch (e) { /* ignore */ }
+    try { this.detectionPreviewOutput.release(); } catch (e) {
+      console.warn(`${TAG} detach: detectionPreviewOutput.release error: ${(e as Error).message}`);
     }
-    this.personDetected = true;
-    this.notifyStatus();
-
-    this.rtspServer.broadcastNotification('person_detected',
-      JSON.stringify({ timestamp, confidence: confidence.toFixed(2), bounds: boundsStr }));
-
-    setTimeout(() => {
-      this.personDetected = false;
-      this.notifyStatus();
-    }, 2000);
+    try { this.imageReceiver?.release(); } catch (e) {
+      console.warn(`${TAG} detach: imageReceiver.release error: ${(e as Error).message}`);
+    }
+    this.detectionPreviewOutput = null;
+    this.imageReceiver = null;
+    this.session.beginConfig();
+    this.session.addInput(this.cameraInput);
+    this.session.addOutput(this.previewOutput);
+    if (this.videoOutput) this.session.addOutput(this.videoOutput);   // ★ 保留
+    await this.session.commitConfig();
+    if (wasRunning) await this.session.start();
+    console.info(`${TAG} detachDetectionChannel: session reconfigured`);
   }
 
   async switchCamera(): Promise<void> {
@@ -1110,6 +1062,14 @@ export class CameraStreamManager {
         return;
       }
       console.info(`${TAG} switchCamera: preview re-initialized, previewReady=${this.previewReady}`);
+
+      // 检测开启但新摄像头不支持双输出 → 降级(spec §7.5)
+      if (this.personDetectionEnabled && !this.detectionPreviewOutput) {
+        console.warn(`${TAG} switchCamera: new camera 不支持检测通道,降级禁用检测`);
+        this.personDetectionEnabled = false;
+        await this.personDetector.setEnabled(false);
+      }
+      this.assertDetectionInvariant('switchCamera');
 
       if (wasStreaming) {
         console.info(`${TAG} switchCamera: restarting stream...`);
@@ -1219,7 +1179,7 @@ export class CameraStreamManager {
 
   async release(): Promise<void> {
     await this.stopStream();
-    await this.destroyDetector();
+    await this.personDetector.release();
 
     if (this.session) {
       try { this.session.release(); } catch (e) { /* ignore on release */ }
