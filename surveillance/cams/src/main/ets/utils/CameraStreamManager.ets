@@ -3,7 +3,7 @@ import { common, abilityAccessCtrl, Permissions } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { image } from '@kit.ImageKit';
 import { PersonDetector, buildSeiPayload } from './PersonDetector';
-import { DetectedPerson, PersonDetectorEvent, PersonEventLog, DetectionSnapshot } from './DetectionTypes';
+import { DetectedPerson, PersonDetectorEvent, PersonEventLog, DetectionSnapshot, FrameSize } from './DetectionTypes';
 import { RtspServer } from './RtspServer';
 import { RtmpPushManager, RtmpPushConfig, parseRtmpUrl, RtmpPushStatus } from './RtmpPushManager';
 import { PHONE_RTSP_PORT } from './NetworkUtils';
@@ -25,7 +25,7 @@ export interface StreamStatus {
   personDetected: boolean;
   personEvents: PersonEventLog[];
   persons: DetectedPerson[];                              // 叠加框(UI 坐标映射前)
-  detectionFrameSize: { width: number; height: number };  // 检测帧尺寸,坐标映射用
+  detectionFrameSize: FrameSize;  // 检测帧尺寸,坐标映射用
   lastEventAt: number;                                    // 最近一次 enter/leave 时间
   torchSupported: boolean;
   zoomMin: number;
@@ -38,6 +38,12 @@ export interface VideoConfig {
   height: number;
   bitrate: number;
   framerate: number;
+}
+
+/** pickDetectionProfile 用的主路尺寸(宽高短名,便于在内联字面量上做结构匹配)。 */
+interface MainDim {
+  w: number;
+  h: number;
 }
 
 export class CameraStreamManager {
@@ -61,13 +67,12 @@ export class CameraStreamManager {
   private previewReady: boolean = false;
   private statusCallback: ((status: StreamStatus) => void) | null = null;
   private personDetectionEnabled: boolean = false;
-  private personDetected: boolean = false;  // legacy write-only (stop/pause);reads 一律走 buildStatus 的 detState
   private lastSeiAt: number = 0;
   private readonly SEI_INTERVAL_MS: number = 500;
   private pausedForBackground: boolean = false;
   private imageReceiver: image.ImageReceiver | null = null;
   private detectionPreviewOutput: camera.PreviewOutput | null = null;
-  private personDetector!: PersonDetector;
+  private personDetector: PersonDetector;
   private imageArrivalCount: number = 0;
 
   private width: number = 640;
@@ -249,7 +254,7 @@ export class CameraStreamManager {
 
   private pickDetectionProfile(
     supported: camera.Profile[],
-    main: { w: number; h: number }
+    main: MainDim
   ): camera.Profile {
     const TARGET_SHORT = 640;
     const sameAspect = supported.filter((p: camera.Profile) => {
@@ -272,13 +277,17 @@ export class CameraStreamManager {
     try {
       const detProfile = this.pickDetectionProfile(
         outputCapability.previewProfiles,
-        { w: mainProfile.size.width, h: mainProfile.size.height }
+        { w: mainProfile.size.width, h: mainProfile.size.height } as MainDim
       );
       const detW = detProfile.size.width;
       const detH = detProfile.size.height;
       this.imageReceiver = image.createImageReceiver(
         { width: detW, height: detH }, image.ImageFormat.JPEG, 8);
       const receiverSurfaceId = await this.imageReceiver.getReceivingSurfaceId();
+      if (!this.cameraManager) {
+        console.warn(`${TAG} ensureDetectionChannel: cameraManager null`);
+        return;
+      }
       this.detectionPreviewOutput =
         this.cameraManager.createPreviewOutput(detProfile, receiverSurfaceId);
       this.imageReceiver.on('imageArrival', () => {
@@ -780,7 +789,6 @@ export class CameraStreamManager {
       this.streaming = false;
       this.pausedForBackground = false;
 
-      this.personDetected = false;
       // 检测通道由 setPersonDetectionEnabled 的 attach/detach 管理,与推流解耦(spec §7.4)。
       // 此处不再销毁检测器:推流停了但 preview 还在,检测应继续工作。
 
@@ -829,8 +837,6 @@ export class CameraStreamManager {
     }
     try {
       this.pausedForBackground = true;
-
-      this.personDetected = false;
 
       console.info(`${TAG} pauseStream: stopping encoder...`);
       stopEncoder();
@@ -974,6 +980,7 @@ export class CameraStreamManager {
     if (!this.session || !this.cameraInput || !this.previewOutput || this.detectionPreviewOutput) {
       return;
     }
+    if (!this.cameraManager) return;
     const cams = this.cameraManager.getSupportedCameras();
     if (cams.length === 0) return;
     const dev = this.useFrontCamera ? cams[cams.length - 1] : cams[0];
@@ -986,6 +993,9 @@ export class CameraStreamManager {
 
     const wasRunning = this.streaming;
     try { await this.session.stop(); } catch (e) { /* ignore */ }
+    // beginConfig 后须手动 re-add 全部 output(CameraKit 不保留原 session 配置)。
+    // 不变量:preview + video + detection 三路。若未来新增其他 output(如 audio),
+    // 必须在此处与 detachDetectionChannel 同步 re-add,否则会被静默丢弃。
     this.session.beginConfig();
     this.session.addInput(this.cameraInput);
     this.session.addOutput(this.previewOutput);
@@ -1008,6 +1018,7 @@ export class CameraStreamManager {
     }
     this.detectionPreviewOutput = null;
     this.imageReceiver = null;
+    // 不变量:见 attachDetectionChannel,preview + video 须 re-add。
     this.session.beginConfig();
     this.session.addInput(this.cameraInput);
     this.session.addOutput(this.previewOutput);

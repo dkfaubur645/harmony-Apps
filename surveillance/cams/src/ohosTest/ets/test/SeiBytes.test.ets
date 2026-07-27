@@ -14,6 +14,25 @@ export default function seiBytesTest(): void {
       expect(n[2]).assertEqual(0.25);    // width/640
       expect(n[3]).assertEqual(0.25);    // height/480
     });
+
+    it('frameSize 为 0 时返回全 0(除零保护)', 0, () => {
+      const n = normalizeBox(
+        { left: 100, top: 100, width: 50, height: 50 },
+        { width: 0, height: 0 }
+      );
+      expect(n[0]).assertEqual(0);
+      expect(n[1]).assertEqual(0);
+      expect(n[2]).assertEqual(0);
+      expect(n[3]).assertEqual(0);
+    });
+
+    it('frameSize 宽为 0 时也返回全 0', 0, () => {
+      const n = normalizeBox(
+        { left: 100, top: 100, width: 50, height: 50 },
+        { width: 0, height: 480 }
+      );
+      expect(n[0]).assertEqual(0);
+    });
   });
 
   describe('buildSeiPayload', () => {
@@ -58,5 +77,88 @@ export default function seiBytesTest(): void {
       expect(obj.box[0][2]).assertEqual(0.5);     // 320/640
       expect(obj.box[0][3]).assertEqual(1);       // 480/480
     });
+
+    it('小 payload(<255)使用单字节 size,与历史编码兼容', 0, () => {
+      // 单人小框,JSON+UUID 远小于 255
+      const snapshot = {
+        eventType: 'enter' as const,
+        persons: [{ bounds: { left: 10, top: 10, width: 20, height: 30 }, confidence: 0.6 }],
+        bestConfidence: 0.6,
+        timestamp: 1000,
+        frameSize: { width: 640, height: 480 },
+      };
+      const nal = buildSeiPayload(snapshot);
+      // nal_hdr(0x06) + pt(0x05) + size(单字节) + uuid(16) + userData + 0x80
+      // size 字节位置 = nal[2],应 < 255 且 ≠ 0xFF
+      expect(nal[2]).assertEqual(16 + userDataLen(snapshot));   // 16(UUID)+userData 长度
+      expect(nal[2] < 255).assertTrue();
+    });
+
+    it('大 payload(>254)使用 ff_data 多字节 size 编码', 0, () => {
+      // 构造使 JSON > 254B 的多人快照(payloadSize = 16 + userData > 254)
+      const manyPersons = [];
+      for (let i = 0; i < 40; i++) {
+        manyPersons.push({
+          bounds: { left: 100 + i * 10, top: 200 + i, width: 80, height: 160 },
+          confidence: 0.7 + (i % 3) * 0.05,
+        });
+      }
+      const snapshot = {
+        eventType: 'enter' as const,
+        persons: manyPersons,
+        bestConfidence: 0.8,
+        timestamp: 1719500000123,
+        frameSize: { width: 1920, height: 1080 },
+      };
+      const nal = buildSeiPayload(snapshot);
+
+      // 头部不变
+      expect(nal[0] & 0x1F).assertEqual(6);
+      expect(nal[1]).assertEqual(5);
+      expect(nal[nal.length - 1]).assertEqual(0x80);
+
+      // 动态解析 size 字节(ff_data):连续 0xFF 前缀 + 余数
+      const userDataLen2 = userDataLen(snapshot);
+      const payloadSize = 16 + userDataLen2;
+      expect(payloadSize > 254).assertTrue();   // 前提:确实是大 payload
+
+      let off = 2;   // 跳过 nal_hdr + pt
+      let decoded = 0;
+      while (nal[off] === 0xFF) {
+        decoded += 255;
+        off++;
+      }
+      decoded += nal[off];
+      off++;   // 越过余数字节
+      expect(decoded).assertEqual(payloadSize);
+
+      // off 现在指向 UUID 起点
+      for (let i = 0; i < 16; i++) {
+        expect(nal[off + i]).assertEqual(SEI_UUID_BYTES[i]);
+      }
+
+      // userData 可被正确解码
+      const jsonStart = off + 16;
+      const jsonEnd = nal.length - 1;   // 去掉 0x80
+      const decoder = util.TextDecoder.create('utf-8');
+      const json = decoder.decodeToString(nal.subarray(jsonStart, jsonEnd));
+      const obj = JSON.parse(json);
+      expect(obj.n).assertEqual(40);
+      expect(obj.box.length).assertEqual(40);
+    });
   });
 }
+
+/** 计算快照经 JSON.stringify + encode 后的 userData 字节长度。 */
+function userDataLen(snapshot: any): number {
+  const box = snapshot.persons.map((p: any): number[] => {
+    const n = normalizeBox(p.bounds, snapshot.frameSize);
+    return [n[0], n[1], n[2], n[3]];
+  });
+  const payload = {
+    v: 1, t: snapshot.timestamp, ev: snapshot.eventType,
+    n: snapshot.persons.length, best: snapshot.bestConfidence, box,
+  };
+  return new util.TextEncoder().encodeInto(JSON.stringify(payload)).length;
+}
+

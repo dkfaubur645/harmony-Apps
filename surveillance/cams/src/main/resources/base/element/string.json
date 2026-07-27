@@ -363,6 +363,14 @@
     { "name": "ipcam_resolution_1080p", "value": "超清 1080p" },
     { "name": "ipcam_quality_low", "value": "流畅" },
     { "name": "ipcam_quality_balanced", "value": "均衡" },
-    { "name": "ipcam_quality_high", "value": "高清" }
+    { "name": "ipcam_quality_high", "value": "高清" },
+    { "name": "rtmp_add_title", "value": "新增 RTMP 推流地址" },
+    { "name": "rtmp_setting_name", "value": "名称" },
+    { "name": "rtmp_setting_name_hint", "value": "例如:客厅摄像头" },
+    { "name": "rtmp_setting_url", "value": "RTMP 地址" },
+    { "name": "rtmp_setting_url_hint", "value": "rtmp://your-server/live" },
+    { "name": "rtmp_setting_cancel", "value": "取消" },
+    { "name": "rtmp_setting_save", "value": "保存" },
+    { "name": "rtmp_select_title", "value": "选择 RTMP 设置" }
   ]
 }

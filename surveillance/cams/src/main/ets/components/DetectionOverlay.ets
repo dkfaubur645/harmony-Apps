@@ -1,4 +1,5 @@
-import { DetectedPerson } from '../utils/DetectionTypes';
+import { DetectedPerson, FrameSize, BoxRect } from '../utils/DetectionTypes';
+import { mapBoxToSurface } from '../utils/BoxMapping';
 
 /**
  * 人形检测叠加框。坐标两步映射:检测帧 → 归一化 [0,1] → 预览 Surface(含 contain 对齐)。
@@ -7,8 +8,8 @@ import { DetectedPerson } from '../utils/DetectionTypes';
 @Component
 export struct DetectionOverlay {
   @Prop persons: DetectedPerson[] = [];
-  @Prop detectionFrameSize: { width: number; height: number } = { width: 0, height: 0 };
-  @Prop previewSize: { width: number; height: number } = { width: 0, height: 0 };
+  @Prop detectionFrameSize: FrameSize = { width: 0, height: 0 };
+  @Prop previewSize: FrameSize = { width: 0, height: 0 };
   @Prop accentColor: ResourceColor = Color.Red;
   @Prop boxStrokeWidth: number = 3;
   @Prop cornerRadius: number = 2;
@@ -16,7 +17,11 @@ export struct DetectionOverlay {
   build() {
     Stack() {
       ForEach(this.persons, (p: DetectedPerson, idx: number) => {
-        this.PersonBox(p)
+        // 每个框只计算一次矩形坐标,通过 Builder 参数下传,避免 4×persons 次重复计算。
+        const rect = this.computeBoxRect(p);
+        if (rect) {
+          this.PersonBox(rect)
+        }
       }, (p: DetectedPerson, idx: number) => idx.toString())
     }
     .width('100%')
@@ -24,51 +29,20 @@ export struct DetectionOverlay {
     .hitTestBehavior(HitTestMode.None)
   }
 
-  @Builder PersonBox(p: DetectedPerson) {
-    // 坐标计算抽到独立方法(@Builder 内局部变量支持有限,用方法返回结构更稳)
+  @Builder PersonBox(rect: BoxRect) {
     Stack() {}
-      .width(this.computeBoxRect(p)?.w ?? 0)
-      .height(this.computeBoxRect(p)?.h ?? 0)
-      .position({
-        x: this.computeBoxRect(p)?.x ?? 0,
-        y: this.computeBoxRect(p)?.y ?? 0,
-      })
+      .width(rect.w)
+      .height(rect.h)
+      .position({ x: rect.x, y: rect.y })
       .border({ width: this.boxStrokeWidth, color: this.accentColor, radius: this.cornerRadius })
   }
 
   /**
    * 计算单个检测框在预览 Surface 上的绝对位置(含 contain 对齐)。
    * 返回 null 表示尺寸未就绪,不渲染。spec §9.4 两步映射。
+   * 委托纯函数 mapBoxToSurface,便于复用与单测。
    */
-  private computeBoxRect(p: DetectedPerson): { x: number; y: number; w: number; h: number } | null {
-    const dW = this.detectionFrameSize.width;
-    const dH = this.detectionFrameSize.height;
-    const W = this.previewSize.width;
-    const H = this.previewSize.height;
-    if (W <= 0 || H <= 0 || dW <= 0 || dH <= 0) return null;
-
-    // 步骤1:检测帧 → 归一化
-    const nx = p.bounds.left / dW;
-    const ny = p.bounds.top / dH;
-    const nw = p.bounds.width / dW;
-    const nh = p.bounds.height / dH;
-
-    // 步骤2:归一化 → 预览 Surface(contain 对齐)
-    const videoAspect = dW / dH;
-    const surfaceAspect = W / H;
-    let dispW: number, dispH: number, offsetX: number, offsetY: number;
-    if (videoAspect > surfaceAspect) {
-      dispW = W;        dispH = W / videoAspect;
-      offsetX = 0;      offsetY = (H - dispH) / 2;
-    } else {
-      dispW = H * videoAspect;  dispH = H;
-      offsetX = (W - dispW) / 2; offsetY = 0;
-    }
-    return {
-      x: offsetX + nx * dispW,
-      y: offsetY + ny * dispH,
-      w: nw * dispW,
-      h: nh * dispH,
-    };
+  private computeBoxRect(p: DetectedPerson): BoxRect | null {
+    return mapBoxToSurface(p.bounds, this.detectionFrameSize, this.previewSize);
   }
 }

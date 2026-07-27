@@ -6,14 +6,18 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import {
   DetectedPerson, DetectionEventType, DetectionSnapshot,
   PersonDetectorEvent, PersonEventLog, DetectionState,
+  Rect, FrameSize,
 } from './DetectionTypes';
 
 const TAG = 'PersonDetector';
 
-// ObjectDetector 在 obj.labels 里返回整数类别 ID。这些 ID 未在公开 CoreVisionKit
-// 参考中 document;13/8/5 是上一版实现使用的值,此处保留。
-// 若设备 SDK 把"人"映射到不同 ID,这是唯一调优点。
-// TODO(validate): 首次检测时打印完整 (labelId, score) 对,以真机输出校验此集合。
+// ObjectDetector 在 obj.labels 里返回整数类别 ID。这些 ID 映射依据 CoreVisionKit
+// 类型声明 @hms.ai.vision.objectDetection.d.ts 中的注释:
+//   13:Person  8:PersonHead  5:PersonFace
+// 三者合并以最大化召回(部分场景人只露出头部/面部,主体框由 PersonHead 给出)。
+// 若未来 SDK 模型调整 ID 映射,此处为唯一调优点。
+// 注:VisionObject 只暴露数字 ID,无 label 名称字段,故无法做运行时名称自适应;
+// firstDetectionLogged 会打印首帧 (labelId, score) 对,便于真机校验。
 export const PERSON_LABEL_IDS: ReadonlySet<number> = new Set([13, 8, 5]);
 
 export const MIN_CONFIDENCE = 0.5;
@@ -23,7 +27,17 @@ export const MIN_BOX_AREA_RATIO = 0.002;
 interface DetectedRawObject {
   labels: number[];
   score: number;
-  boundingBox: { left: number; top: number; width: number; height: number };
+  boundingBox: Rect;
+}
+
+/** buildSeiPayload 注入到 SEI NALU 的 JSON 结构(spec §8.3)。 */
+interface SeiPayloadJson {
+  v: number;
+  t: number;
+  ev: string;
+  n: number;
+  best: number;
+  box: number[][];
 }
 
 /**
@@ -54,10 +68,11 @@ export function filterPersons(
     const bb = obj.boundingBox;
     const area = bb.width * bb.height;
     if (area / frameArea < MIN_BOX_AREA_RATIO) continue;
-    persons.push({
+    const person: DetectedPerson = {
       bounds: { left: bb.left, top: bb.top, width: bb.width, height: bb.height },
       confidence: score,
-    });
+    };
+    persons.push(person);
   }
   return persons;
 }
@@ -120,11 +135,15 @@ export const SEI_UUID_BYTES: Uint8Array = new Uint8Array([
 /**
  * 把检测帧像素坐标归一化为 [0,1]。
  * 返回 [left, top, width, height] 均除以对应维度。spec §8.3。
+ * frameSize 任一维度 ≤0 时返回全 0,避免除零产生 NaN/Infinity(检测帧尺寸未就绪的安全兜底)。
  */
 export function normalizeBox(
-  bounds: { left: number; top: number; width: number; height: number },
-  frameSize: { width: number; height: number }
-): [number, number, number, number] {
+  bounds: Rect,
+  frameSize: FrameSize
+): number[] {
+  if (frameSize.width <= 0 || frameSize.height <= 0) {
+    return [0, 0, 0, 0];
+  }
   return [
     bounds.left / frameSize.width,
     bounds.top / frameSize.height,
@@ -135,43 +154,52 @@ export function normalizeBox(
 
 /**
  * 构造 user_data_unregistered SEI NALU。
- * 结构: [06][05][len][UUID(16)][userData][80]
+ * 结构: [06][05][size...][UUID(16)][userData][80]
  *
  * 返回**原始 NALU**(无 Annex-B 起始码),与现有 parseAnnexBNalu 路径产出的其他
  * NALU 形态一致 —— CameraStreamManager.routeNalu 直接喂给 sendH264Data,后者按
  * nalu[0]&0x1F 识别类型,因此 NALU 第一字节必须是 nal_unit_type=6 的头字节 0x06。
  * 若带 00 00 00 01 前缀,nalu[0]=0x00 → 类型被误判为 0,SEI 会被丢弃/损坏。
- * payloadSize 单字节处理(假设 JSON+UUID < 256B;检测场景通常 <100B)。
+ *
+ * payloadSize 按 H.264 ff_data 多字节编码:每 255 用一个 0xFF 前缀,末尾跟余数
+ * 字节。payloadSize < 255 时退化为单字节,与历史实现/已部署客户端完全兼容。
  * spec §8.6。
  */
 export function buildSeiPayload(snapshot: DetectionSnapshot): Uint8Array {
-  const box: number[][] = snapshot.persons.map(p => {
+  const box: number[][] = snapshot.persons.map((p: DetectedPerson): number[] => {
     const n = normalizeBox(p.bounds, snapshot.frameSize);
     return [n[0], n[1], n[2], n[3]];
   });
-  const json = JSON.stringify({
+  const seiPayload: SeiPayloadJson = {
     v: 1,
     t: snapshot.timestamp,
     ev: snapshot.eventType,
     n: snapshot.persons.length,
     best: snapshot.bestConfidence,    // 复用快照已算好的值,单一来源
     box,
-  });
+  };
+  const json = JSON.stringify(seiPayload);
   // ★ verified API: encodeInto returns Uint8Array
   const userData: Uint8Array = new util.TextEncoder().encodeInto(json);
 
-  const payloadSize = 16 + userData.length;
-  if (payloadSize > 254) {
-    console.warn(`${TAG} buildSeiPayload: payload ${payloadSize} >254,需多字节 size 编码(检测场景不应发生)`);
-  }
+  const payloadSize = 16 + userData.length;   // UUID + userData(不含 nal_hdr/pt/size/trailing)
 
-  // [nal_hdr(1)] [pt(1)] [size(1)] [uuid(16)] [userData] [trailing(1)]
-  const nal = new Uint8Array(3 + 16 + userData.length + 1);
-  nal[0] = 0x06;                  // SEI nal_unit_type=6
-  nal[1] = 0x05;                  // user_data_unregistered
-  nal[2] = payloadSize;           // 单字节 size
-  nal.set(SEI_UUID_BYTES, 3);
-  nal.set(userData, 3 + 16);
+  // ff_data 多字节 size 编码:floor(size/255) 个 0xFF 前缀 + 余数字节
+  const ffCount = Math.floor(payloadSize / 255);
+  const remainder = payloadSize % 255;
+  const sizeBytesLen = ffCount + 1;
+
+  // [nal_hdr(1)] [pt(1)] [size(sizeBytesLen)] [uuid(16)] [userData] [trailing(1)]
+  const nal = new Uint8Array(2 + sizeBytesLen + 16 + userData.length + 1);
+  let off = 0;
+  nal[off++] = 0x06;              // SEI nal_unit_type=6
+  nal[off++] = 0x05;              // user_data_unregistered
+  for (let i = 0; i < ffCount; i++) {
+    nal[off++] = 0xFF;            // 255 前缀
+  }
+  nal[off++] = remainder;         // 余数
+  nal.set(SEI_UUID_BYTES, off); off += 16;
+  nal.set(userData, off); off += userData.length;
   nal[nal.length - 1] = 0x80;     // rbsp_trailing_bits
   return nal;
 }
@@ -196,7 +224,7 @@ export class PersonDetector {
   // 当前可见的人(update 时刷新)
   private persons: DetectedPerson[] = [];
   private bestConfidence = 0;
-  private currentFrameSize = { width: 0, height: 0 };
+  private currentFrameSize: FrameSize = { width: 0, height: 0 };
   private lastEventType: DetectionEventType = 'leave';
 
   // 日志
@@ -239,22 +267,26 @@ export class PersonDetector {
       active: this.active,
       persons: this.persons.slice(),
       lastChangeAt: this.lastChangeAt,
-      frameSize: { ...this.currentFrameSize },
+      frameSize: { width: this.currentFrameSize.width, height: this.currentFrameSize.height },
     };
   }
 
   /** SEI 注入用同步快照。无人时返回 null。 */
   currentSnapshot(): DetectionSnapshot | null {
     if (!this.active || this.persons.length === 0) return null;
+    const personsCopy: DetectedPerson[] = this.persons.map((p: DetectedPerson): DetectedPerson => {
+      const b = p.bounds;
+      return {
+        bounds: { left: b.left, top: b.top, width: b.width, height: b.height },
+        confidence: p.confidence,
+      };
+    });
     return {
       eventType: this.lastEventType,
-      persons: this.persons.map(p => ({
-        bounds: { ...p.bounds },
-        confidence: p.confidence,
-      })),
+      persons: personsCopy,
       bestConfidence: this.bestConfidence,
       timestamp: this.lastSeenAt,
-      frameSize: { ...this.currentFrameSize },
+      frameSize: { width: this.currentFrameSize.width, height: this.currentFrameSize.height },
     };
   }
 
@@ -305,12 +337,16 @@ export class PersonDetector {
 
       const request: visionBase.Request = { inputData: { pixelMap } };
       const response = await this.detector.process(request);
-      const objects: DetectedRawObject[] = (response?.objects ?? []) as unknown as DetectedRawObject[];
+      // SDK 元素类型 VisionObject 与本地 DetectedRawObject 结构一致(均含
+      // labels/score/boundingBox 且 box 用 left/top/width/height),可安全直转。
+      const sdkObjects: objectDetection.VisionObject[] = response ? response.objects : [];
+      const objects: DetectedRawObject[] = sdkObjects as DetectedRawObject[];
 
       // 首次检测:打印 label/score 对,校验 PERSON_LABEL_IDS
       if (!this.firstDetectionLogged && objects.length > 0) {
         const pairs = objects.map(o => `(${o.labels?.join('/')},${o.score?.toFixed(2)})`).join(' ');
-        console.info(`${TAG} first detection raw: ${pairs} | PERSON_LABEL_IDS=[13,8,5]`);
+        const idList = Array.from(PERSON_LABEL_IDS).join(',');
+        console.info(`${TAG} first detection raw: ${pairs} | PERSON_LABEL_IDS=[${idList}]`);
         this.firstDetectionLogged = true;
       }
 
@@ -347,12 +383,19 @@ export class PersonDetector {
     this.lastEventType = result.eventType;
     this.lastChangeAt = now;
 
+    const eventPersons: DetectedPerson[] = persons.map((p: DetectedPerson): DetectedPerson => {
+      const b = p.bounds;
+      return {
+        bounds: { left: b.left, top: b.top, width: b.width, height: b.height },
+        confidence: p.confidence,
+      };
+    });
     const event: PersonDetectorEvent = {
       type: result.eventType,
       timestamp: now,
-      persons: persons.map(p => ({ bounds: { ...p.bounds }, confidence: p.confidence })),
+      persons: eventPersons,
       bestConfidence: this.bestConfidence,
-      frameSize: { ...this.currentFrameSize },
+      frameSize: { width: this.currentFrameSize.width, height: this.currentFrameSize.height },
     };
     this.eventCb?.(event);
 
@@ -367,21 +410,25 @@ export class PersonDetector {
     this.lastChangeAt = now;
     const event: PersonDetectorEvent = {
       type: 'leave', timestamp: now, persons: [],
-      bestConfidence: 0, frameSize: { ...this.currentFrameSize },
+      bestConfidence: 0,
+      frameSize: { width: this.currentFrameSize.width, height: this.currentFrameSize.height },
     };
     this.eventCb?.(event);
     this.pushLog('leave', [], now);
   }
 
-  private pushLog(type: 'enter' | 'leave', persons: DetectedPerson[], now: number): void {
+  private pushLog(type: DetectionEventType, persons: DetectedPerson[], now: number): void {
+    // 记录所有人框坐标(紧凑格式),用于回溯分析;leave 时为空。
+    const bounds = type === 'enter'
+      ? persons.map((p: DetectedPerson): string =>
+          `(${p.bounds.left},${p.bounds.top}),${p.bounds.width}x${p.bounds.height}`).join(';')
+      : '';
     const log: PersonEventLog = {
       timestamp: now,
       type,
       personCount: persons.length,
       bestConfidence: type === 'enter' ? this.bestConfidence : 0,
-      bounds: type === 'enter' && persons.length > 0
-        ? `(${persons[0].bounds.left},${persons[0].bounds.top}),${persons[0].bounds.width}x${persons[0].bounds.height}`
-        : '',
+      bounds,
     };
     this.events.unshift(log);
     if (this.events.length > MAX_LOG_ENTRIES) {
@@ -395,7 +442,8 @@ export class PersonDetector {
   ): Promise<image.PixelMap | null> {
     const yRows = frameH;
     const uvRows = frameH >> 1;
-    const dst = new Uint8Array(frameW * frameH * 3 / 2);
+    // Math.ceil 防御奇数分辨率(实际相机分辨率均为偶数,影响极小,但避免末字节截断)。
+    const dst = new Uint8Array(Math.ceil(frameW * frameH * 3 / 2));
 
     for (let r = 0; r < yRows; r++) {
       dst.set(new Uint8Array(yuvBuf, r * rowStride, frameW), r * frameW);

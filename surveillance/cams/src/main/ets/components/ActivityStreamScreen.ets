@@ -1,6 +1,7 @@
 import { RecordingFile, readableFileSize } from '../model/RecordingFile';
 import { buildPhoneRtspAddress } from '../utils/NetworkUtils';
 import { CameraStreamManager, StreamStatus, PersonEventLog, DetectedPerson } from '../utils/CameraStreamManager';
+import { FrameSize } from '../utils/DetectionTypes';
 import { DetectionOverlay } from './DetectionOverlay';
 import { common } from '@kit.AbilityKit';
 import { pasteboard, BusinessError } from '@kit.BasicServicesKit';
@@ -49,9 +50,9 @@ export struct ActivityStreamScreen {
   @State personDetected: boolean = false;
   @State personEvents: PersonEventLog[] = [];
   @State persons: DetectedPerson[] = [];
-  @State detectionFrameSize: { width: number; height: number } = { width: 0, height: 0 };
+  @State detectionFrameSize: FrameSize = { width: 0, height: 0 };
   @State lastEventAt: number = 0;
-  @State previewSize: { width: number; height: number } = { width: 0, height: 0 };
+  @State previewSize: FrameSize = { width: 0, height: 0 };
   @StorageLink('isAppForeground') @Watch('onAppForegroundChange') isAppForeground: boolean = true;
   @State torchSupported: boolean = false;
   @State torchOn: boolean = false;
@@ -102,7 +103,7 @@ export struct ActivityStreamScreen {
       this.personDetected = status.personDetected;
       this.personEvents = status.personEvents;
       this.persons = status.persons ?? [];
-      this.detectionFrameSize = status.detectionFrameSize ?? { width: 0, height: 0 };
+      this.detectionFrameSize = status.detectionFrameSize ?? ({ width: 0, height: 0 } as FrameSize);
       this.lastEventAt = status.lastEventAt ?? 0;
       this.torchSupported = status.torchSupported;
       this.isMuted = status.audioMuted;
@@ -748,10 +749,11 @@ export struct ActivityStreamScreen {
           .width(this.getFullscreenVideoWidth())
           .height(this.getFullscreenVideoHeight())
           .onAreaChange((_old: Area, newArea: Area) => {
-            this.previewSize = {
+            const size: FrameSize = {
               width: newArea.width as number,
               height: newArea.height as number,
             };
+            this.previewSize = size;
           })
 
         // ★ 检测叠加框(仅检测开启且有人且 previewSize 就绪时显示)
@@ -1015,7 +1017,6 @@ export struct ActivityStreamScreen {
         .width('100%')
 
         // === Person detection card ===
-        if (true) {
         Column() {
           Row() {
             Text($r('app.string.person_detection'))
@@ -1207,7 +1208,6 @@ export struct ActivityStreamScreen {
         .width('100%')
         .padding({ left: 18, right: 18, top: 0, bottom: 100 })
         .backgroundColor(this.bgColor)
-        }
       }
       .width('100%')
       .height('100%')

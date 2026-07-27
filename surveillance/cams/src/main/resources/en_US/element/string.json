@@ -390,6 +390,14 @@
     { "name": "ipcam_resolution_1080p", "value": "Full HD 1080p" },
     { "name": "ipcam_quality_low", "value": "Low" },
     { "name": "ipcam_quality_balanced", "value": "Balanced" },
-    { "name": "ipcam_quality_high", "value": "High" }
+    { "name": "ipcam_quality_high", "value": "High" },
+    { "name": "rtmp_add_title", "value": "Add RTMP Stream" },
+    { "name": "rtmp_setting_name", "value": "Name" },
+    { "name": "rtmp_setting_name_hint", "value": "e.g. Living Room Cam" },
+    { "name": "rtmp_setting_url", "value": "RTMP URL" },
+    { "name": "rtmp_setting_url_hint", "value": "rtmp://your-server/live" },
+    { "name": "rtmp_setting_cancel", "value": "Cancel" },
+    { "name": "rtmp_setting_save", "value": "Save" },
+    { "name": "rtmp_select_title", "value": "Select RTMP Setting" }
   ]
 }
