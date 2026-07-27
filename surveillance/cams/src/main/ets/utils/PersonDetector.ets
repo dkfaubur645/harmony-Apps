@@ -1,6 +1,12 @@
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
-import { DetectedPerson, DetectionEventType, DetectionSnapshot } from './DetectionTypes';
+import { image } from '@kit.ImageKit';
+import { objectDetection, visionBase } from '@kit.CoreVisionKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+import {
+  DetectedPerson, DetectionEventType, DetectionSnapshot,
+  PersonDetectorEvent, PersonEventLog, DetectionState,
+} from './DetectionTypes';
 
 const TAG = 'PersonDetector';
 
@@ -167,4 +173,279 @@ export function buildSeiPayload(snapshot: DetectionSnapshot): Uint8Array {
   nal.set([0, 0, 0, 1], 0);           // Annex-B start code
   nal.set(seiBody, 4);
   return nal;
+}
+
+const IDLE_INTERVAL_MS = 2000;
+const ACTIVE_INTERVAL_MS = 500;
+const MAX_LOG_ENTRIES = 50;
+
+export class PersonDetector {
+  private ctx: common.Context;
+  private detector: objectDetection.ObjectDetector | null = null;
+  private enabled = false;
+
+  // 状态机
+  private active = false;
+  private lastSeenAt = 0;
+  private lastChangeAt = 0;
+
+  // 节流
+  private lastDetectAt = 0;
+
+  // 当前可见的人(update 时刷新)
+  private persons: DetectedPerson[] = [];
+  private bestConfidence = 0;
+  private currentFrameSize = { width: 0, height: 0 };
+  private lastEventType: DetectionEventType = 'leave';
+
+  // 日志
+  private events: PersonEventLog[] = [];
+
+  private eventCb: ((e: PersonDetectorEvent) => void) | null = null;
+
+  // 首次检测标志(用于打印 label/score 对,校验 PERSON_LABEL_IDS)
+  private firstDetectionLogged = false;
+
+  constructor(ctx: common.Context) {
+    this.ctx = ctx;
+  }
+
+  async setEnabled(enabled: boolean): Promise<void> {
+    if (this.enabled === enabled) return;
+    this.enabled = enabled;
+    console.info(`${TAG} setEnabled: ${enabled}`);
+
+    if (enabled) {
+      await this.initDetector();
+    } else {
+      // 关闭:若之前 active,emit leave 让 UI/SEI 干净归位
+      if (this.active) {
+        this.emitLeave(Date.now());
+      }
+      this.active = false;
+      this.persons = [];
+      this.bestConfidence = 0;
+      await this.destroyDetector();
+    }
+  }
+
+  isEnabled(): boolean {
+    return this.enabled;
+  }
+
+  getState(): DetectionState {
+    return {
+      active: this.active,
+      persons: this.persons.slice(),
+      lastChangeAt: this.lastChangeAt,
+      frameSize: { ...this.currentFrameSize },
+    };
+  }
+
+  /** SEI 注入用同步快照。无人时返回 null。 */
+  currentSnapshot(): DetectionSnapshot | null {
+    if (!this.active || this.persons.length === 0) return null;
+    return {
+      eventType: this.lastEventType,
+      persons: this.persons.map(p => ({
+        bounds: { ...p.bounds },
+        confidence: p.confidence,
+      })),
+      bestConfidence: this.bestConfidence,
+      timestamp: this.lastSeenAt,
+      frameSize: { ...this.currentFrameSize },
+    };
+  }
+
+  onEvent(cb: (e: PersonDetectorEvent) => void): void {
+    this.eventCb = cb;
+  }
+
+  getRecentEvents(): PersonEventLog[] {
+    return this.events.slice();
+  }
+
+  private currentInterval(): number {
+    return this.active ? ACTIVE_INTERVAL_MS : IDLE_INTERVAL_MS;
+  }
+
+  /**
+   * 由 CameraStreamManager.imageArrival 调用。
+   * 读取并释放帧,跑检测(尊重节流),更新状态机,emit 事件。
+   */
+  async handleFrame(receiver: image.ImageReceiver): Promise<void> {
+    const now = Date.now();
+    if (!this.enabled || !this.detector) {
+      this.drain(receiver);
+      return;
+    }
+    if (now - this.lastDetectAt < this.currentInterval()) {
+      this.drain(receiver);
+      return;
+    }
+    this.lastDetectAt = now;
+
+    let imgObj: image.Image | null = null;
+    let pixelMap: image.PixelMap | null = null;
+    try {
+      imgObj = await receiver.readNextImage();
+      if (!imgObj) return;
+
+      const component = await imgObj.getComponent(image.ComponentType.JPEG);
+      if (!component || !component.byteBuffer) return;
+
+      const frameW = imgObj.size.width;
+      const frameH = imgObj.size.height;
+      const rowStride = component.rowStride;
+      this.currentFrameSize = { width: frameW, height: frameH };
+
+      pixelMap = await this.yuvToPixelMap(component.byteBuffer, frameW, frameH, rowStride);
+      if (!pixelMap) return;
+
+      const request: visionBase.Request = { inputData: { pixelMap } };
+      const response = await this.detector.process(request);
+      const objects: DetectedRawObject[] = (response?.objects ?? []) as unknown as DetectedRawObject[];
+
+      // 首次检测:打印 label/score 对,校验 PERSON_LABEL_IDS
+      if (!this.firstDetectionLogged && objects.length > 0) {
+        const pairs = objects.map(o => `(${o.labels?.join('/')},${o.score?.toFixed(2)})`).join(' ');
+        console.info(`${TAG} first detection raw: ${pairs} | PERSON_LABEL_IDS=[13,8,5]`);
+        this.firstDetectionLogged = true;
+      }
+
+      const persons = filterPersons(objects, frameW, frameH);
+      this.applyDetection(persons, now);
+    } catch (e) {
+      console.error(`${TAG} handleFrame error: ${(e as BusinessError).code ?? ''} ${(e as Error).message ?? ''}`);
+    } finally {
+      if (imgObj) { try { imgObj.release(); } catch (e) { /* ignore */ } }
+      if (pixelMap) { try { pixelMap.release(); } catch (e) { /* ignore */ } }
+    }
+  }
+
+  /** 把检测结果交给状态机决策并 emit。 */
+  private applyDetection(persons: DetectedPerson[], now: number): void {
+    const result = decideTransition(
+      { active: this.active, lastSeenAt: this.lastSeenAt },
+      persons, now
+    );
+
+    // 更新内部状态
+    this.active = result.newActive;
+    this.lastSeenAt = result.newLastSeenAt;
+    this.persons = persons;
+
+    if (persons.length > 0) {
+      this.bestConfidence = persons.reduce((m, p) => Math.max(m, p.confidence), 0);
+    } else {
+      this.bestConfidence = 0;
+    }
+
+    if (result.eventType === null) return;
+
+    this.lastEventType = result.eventType;
+    this.lastChangeAt = now;
+
+    const event: PersonDetectorEvent = {
+      type: result.eventType,
+      timestamp: now,
+      persons: persons.map(p => ({ bounds: { ...p.bounds }, confidence: p.confidence })),
+      bestConfidence: this.bestConfidence,
+      frameSize: { ...this.currentFrameSize },
+    };
+    this.eventCb?.(event);
+
+    // 仅 enter/leave 入日志(update 不入,去重)
+    if (result.eventType === 'enter' || result.eventType === 'leave') {
+      this.pushLog(result.eventType, persons, now);
+    }
+  }
+
+  private emitLeave(now: number): void {
+    this.lastEventType = 'leave';
+    this.lastChangeAt = now;
+    const event: PersonDetectorEvent = {
+      type: 'leave', timestamp: now, persons: [],
+      bestConfidence: 0, frameSize: { ...this.currentFrameSize },
+    };
+    this.eventCb?.(event);
+    this.pushLog('leave', [], now);
+  }
+
+  private pushLog(type: 'enter' | 'leave', persons: DetectedPerson[], now: number): void {
+    const log: PersonEventLog = {
+      timestamp: now,
+      type,
+      personCount: persons.length,
+      bestConfidence: type === 'enter' ? this.bestConfidence : 0,
+      bounds: type === 'enter' && persons.length > 0
+        ? `(${persons[0].bounds.left},${persons[0].bounds.top}),${persons[0].bounds.width}x${persons[0].bounds.height}`
+        : '',
+    };
+    this.events.unshift(log);
+    if (this.events.length > MAX_LOG_ENTRIES) {
+      this.events = this.events.slice(0, MAX_LOG_ENTRIES);
+    }
+  }
+
+  /** YUV_420_SP → PixelMap,修双平面剥离(spec §5.5)。 */
+  private async yuvToPixelMap(
+    yuvBuf: ArrayBuffer, frameW: number, frameH: number, rowStride: number
+  ): Promise<image.PixelMap | null> {
+    const yRows = frameH;
+    const uvRows = frameH >> 1;
+    const dst = new Uint8Array(frameW * frameH * 3 / 2);
+
+    for (let r = 0; r < yRows; r++) {
+      dst.set(new Uint8Array(yuvBuf, r * rowStride, frameW), r * frameW);
+    }
+    const uvBase = yRows * rowStride;
+    for (let r = 0; r < uvRows; r++) {
+      dst.set(new Uint8Array(yuvBuf, uvBase + r * rowStride, frameW),
+              yRows * frameW + r * frameW);
+    }
+
+    try {
+      return await image.createPixelMap(dst.buffer, {
+        size: { width: frameW, height: frameH },
+        srcPixelFormat: 8,  // YUV_420_SP(spec §5.5:NV12/NV21 对检测框精度无显著影响)
+      });
+    } catch (e) {
+      console.error(`${TAG} yuvToPixelMap failed: ${(e as Error).message}`);
+      return null;
+    }
+  }
+
+  /** 排水:保持 ImageReceiver 缓冲队列活着,即便跳过检测。 */
+  private async drain(receiver: image.ImageReceiver): Promise<void> {
+    try {
+      const img = await receiver.readNextImage();
+      if (img) img.release();
+    } catch (e) { /* ignore */ }
+  }
+
+  private async initDetector(): Promise<void> {
+    if (this.detector) return;
+    try {
+      this.detector = await objectDetection.ObjectDetector.create();
+    } catch (e) {
+      console.error(`${TAG} initDetector failed: ${(e as Error).message}`);
+      this.detector = null;
+    }
+  }
+
+  private async destroyDetector(): Promise<void> {
+    if (!this.detector) return;
+    try {
+      await this.detector.destroy();
+      console.info(`${TAG} detector destroyed`);
+    } catch (e) {
+      console.error(`${TAG} destroyDetector failed: ${(e as Error).message}`);
+    }
+    this.detector = null;
+  }
+
+  async release(): Promise<void> {
+    await this.setEnabled(false);
+  }
 }
