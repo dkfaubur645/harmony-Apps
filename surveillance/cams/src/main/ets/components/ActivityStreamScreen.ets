@@ -1,6 +1,7 @@
 import { RecordingFile, readableFileSize } from '../model/RecordingFile';
 import { buildPhoneRtspAddress } from '../utils/NetworkUtils';
-import { CameraStreamManager, StreamStatus, PersonEventLog } from '../utils/CameraStreamManager';
+import { CameraStreamManager, StreamStatus, PersonEventLog, DetectedPerson } from '../utils/CameraStreamManager';
+import { DetectionOverlay } from './DetectionOverlay';
 import { common } from '@kit.AbilityKit';
 import { pasteboard, BusinessError } from '@kit.BasicServicesKit';
 import { promptAction, window } from '@kit.ArkUI';
@@ -47,6 +48,10 @@ export struct ActivityStreamScreen {
   @State personDetectionEnabled: boolean = false;
   @State personDetected: boolean = false;
   @State personEvents: PersonEventLog[] = [];
+  @State persons: DetectedPerson[] = [];
+  @State detectionFrameSize: { width: number; height: number } = { width: 0, height: 0 };
+  @State lastEventAt: number = 0;
+  @State previewSize: { width: number; height: number } = { width: 0, height: 0 };
   @StorageLink('isAppForeground') @Watch('onAppForegroundChange') isAppForeground: boolean = true;
   @State torchSupported: boolean = false;
   @State torchOn: boolean = false;
@@ -96,6 +101,9 @@ export struct ActivityStreamScreen {
       this.clientCount = status.clientCount;
       this.personDetected = status.personDetected;
       this.personEvents = status.personEvents;
+      this.persons = status.persons ?? [];
+      this.detectionFrameSize = status.detectionFrameSize ?? { width: 0, height: 0 };
+      this.lastEventAt = status.lastEventAt ?? 0;
       this.torchSupported = status.torchSupported;
       this.isMuted = status.audioMuted;
       if (status.zoomMax > status.zoomMin) {
@@ -409,7 +417,12 @@ export struct ActivityStreamScreen {
   }
 
   private personEventMetaText(evt: PersonEventLog): string {
-    return rstrOf(this, 'person_event_meta', `${(evt.confidence * 100).toFixed(0)}%`, evt.bounds);
+    const d = new Date(evt.timestamp);
+    const time = `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}:${d.getSeconds().toString().padStart(2, '0')}`;
+    if (evt.type === 'leave') {
+      return `${time} · 人离开`;
+    }
+    return `${time} · 检测到 ${evt.personCount} 人 · ${(evt.bestConfidence * 100).toFixed(0)}%`;
   }
 
   private activityCountText(): string {
@@ -734,6 +747,22 @@ export struct ActivityStreamScreen {
           })
           .width(this.getFullscreenVideoWidth())
           .height(this.getFullscreenVideoHeight())
+          .onAreaChange((_old: Area, newArea: Area) => {
+            this.previewSize = {
+              width: newArea.width as number,
+              height: newArea.height as number,
+            };
+          })
+
+        // ★ 检测叠加框(仅检测开启且有人且 previewSize 就绪时显示)
+        if (this.personDetected && this.persons.length > 0 &&
+            this.previewSize.width > 0 && this.previewSize.height > 0) {
+          DetectionOverlay({
+            persons: this.persons,
+            detectionFrameSize: this.detectionFrameSize,
+            previewSize: this.previewSize,
+          })
+        }
 
         // Gesture layer: covers the whole screen and owns "tap to toggle controls".
         Column()
@@ -870,6 +899,22 @@ export struct ActivityStreamScreen {
               })
               .width('100%')
               .height('100%')
+              .onAreaChange((_old: Area, newArea: Area) => {
+                this.previewSize = {
+                  width: newArea.width as number,
+                  height: newArea.height as number,
+                };
+              })
+
+              // ★ 检测叠加框(仅检测开启且有人且 previewSize 就绪时显示)
+              if (this.personDetected && this.persons.length > 0 &&
+                  this.previewSize.width > 0 && this.previewSize.height > 0) {
+                DetectionOverlay({
+                  persons: this.persons,
+                  detectionFrameSize: this.detectionFrameSize,
+                  previewSize: this.previewSize,
+                })
+              }
 
               // Bottom control overlay (Transparent): buttons are tappable; empty areas let
               // taps fall through to the XComponent surface below.
@@ -981,7 +1026,9 @@ export struct ActivityStreamScreen {
             Toggle({ type: ToggleType.Switch, isOn: this.personDetectionEnabled })
               .onChange((on: boolean) => {
                 this.personDetectionEnabled = on;
-                this.streamManager?.setPersonDetectionEnabled(on);
+                this.streamManager?.setPersonDetectionEnabled(on).catch((e: Error) => {
+                  console.error(`setPersonDetectionEnabled failed: ${e.message}`);
+                });
                 this.prefStore?.putBoolean('ipcam_person_detection', on);
               })
           }
