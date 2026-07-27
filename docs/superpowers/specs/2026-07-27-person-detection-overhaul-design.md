@@ -2,7 +2,7 @@
 
 - **日期**: 2026-07-27
 - **范围**: `surveillance/cams` 模块人形检测管线(`CameraStreamManager`、新增 `PersonDetector`、`ActivityStreamScreen`、RTSP/RTMP 推流元数据通道)
-- **状态**: 待评审
+- **状态**: 代码已完成(2026-07-27,提交 4bdb80e..7a5426c),待真机校验 PERSON_LABEL_IDS 与 6 类问题修复
 
 ## 1. 背景与问题
 
