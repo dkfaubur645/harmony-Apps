@@ -1,5 +1,5 @@
 import { common } from '@kit.AbilityKit';
-import { DetectedPerson } from './DetectionTypes';
+import { DetectedPerson, DetectionEventType } from './DetectionTypes';
 
 const TAG = 'PersonDetector';
 
@@ -53,4 +53,53 @@ export function filterPersons(
     });
   }
   return persons;
+}
+
+/** 状态机当前快照(供 decideTransition 读取)。 */
+export interface StateMachineState {
+  active: boolean;
+  lastSeenAt: number;
+}
+
+/** 状态机决策结果。eventType 为 null 表示"本次不变,不 emit"。 */
+export interface StateMachineResult {
+  eventType: DetectionEventType | null;
+  newActive: boolean;
+  newLastSeenAt: number;
+}
+
+export const LEAVE_COOLDOWN_MS = 3000;
+
+/**
+ * 纯函数状态机决策。给定当前状态 + 本次过滤后的人 + 当前时间,决定:
+ *  - 是否 emit 事件(enter/leave/update/null)
+ *  - 新的 active 与 lastSeenAt
+ *
+ * spec §6.2 翻转规则:
+ *  - 有人:之前无人 → enter;之前有人 → update。lastSeenAt 持续刷新。
+ *  - 无人且 active 且 (now - lastSeenAt) ≥ 冷却 → leave。
+ *  - 无人但未过冷却 / 本就无人 → 不变,无事件。
+ */
+export function decideTransition(
+  state: StateMachineState,
+  persons: DetectedPerson[],
+  now: number,
+  leaveCooldownMs: number = LEAVE_COOLDOWN_MS
+): StateMachineResult {
+  const hasPersons = persons.length > 0;
+
+  if (hasPersons) {
+    if (!state.active) {
+      return { eventType: 'enter', newActive: true, newLastSeenAt: now };
+    }
+    // 已 active,持续有人 → update
+    return { eventType: 'update', newActive: true, newLastSeenAt: now };
+  }
+
+  // 无人
+  if (state.active && (now - state.lastSeenAt) >= leaveCooldownMs) {
+    return { eventType: 'leave', newActive: false, newLastSeenAt: state.lastSeenAt };
+  }
+  // 无人但未过冷却 / 本就无人 → 不变
+  return { eventType: null, newActive: state.active, newLastSeenAt: state.lastSeenAt };
 }
