@@ -1,0 +1,9 @@
+{
+  "name": "materialfiles",
+  "version": "1.0.0",
+  "description": "Material Files - sandbox file organizer module",
+  "main": "",
+  "author": "Razor Tools",
+  "license": "GPL-3.0-or-later",
+  "dependencies": {}
+}

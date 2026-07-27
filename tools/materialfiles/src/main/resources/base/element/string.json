@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "app_name", "value": "Material Files" },
+    { "name": "module_desc", "value": "安全、简洁的 HarmonyOS 文件整理器" },
+    { "name": "entry_desc", "value": "Material Files 主界面" }
+  ]
+}
