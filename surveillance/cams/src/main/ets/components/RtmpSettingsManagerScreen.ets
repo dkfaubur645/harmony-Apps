@@ -22,6 +22,7 @@ export struct RtmpSettingsManagerScreen {
   onBack: () => void = () => {};
   onSelect: (item: RtmpSettingItem) => void = () => {};
   onAdd: () => void = () => {};
+  onEdit: (item: RtmpSettingItem) => void = () => {};
   onDelete: (item: RtmpSettingItem) => void = () => {};
 
   @State searchText: string = '';
@@ -92,26 +93,29 @@ export struct RtmpSettingsManagerScreen {
               Row() {
                 // Radio indicator
                 Column() {
-                  if (this.selectedId === item.id) {
-                    Circle()
-                      .width(20)
-                      .height(20)
-                      .fill(Color.Transparent)
-                      .stroke(this.accentColor)
-                      .strokeWidth(2)
-                    Circle()
-                      .width(10)
-                      .height(10)
-                      .fill(this.accentColor)
-                      .position({ x: 5, y: 5 })
-                  } else {
-                    Circle()
-                      .width(20)
-                      .height(20)
-                      .fill(Color.Transparent)
-                      .stroke(this.onSurfaceVariantColor)
-                      .strokeWidth(2)
+                  Stack({ alignContent: Alignment.Center }) {
+                    if (this.selectedId === item.id) {
+                      Circle()
+                        .width(20)
+                        .height(20)
+                        .fill(Color.Transparent)
+                        .stroke(this.accentColor)
+                        .strokeWidth(2)
+                      Circle()
+                        .width(10)
+                        .height(10)
+                        .fill(this.accentColor)
+                    } else {
+                      Circle()
+                        .width(20)
+                        .height(20)
+                        .fill(Color.Transparent)
+                        .stroke(this.onSurfaceVariantColor)
+                        .strokeWidth(2)
+                    }
                   }
+                  .width(20)
+                  .height(20)
                 }
                 .width(36)
                 .height(36)
@@ -143,6 +147,10 @@ export struct RtmpSettingsManagerScreen {
               .padding({ left: 16, right: 16, top: 14, bottom: 14 })
               .alignItems(VerticalAlign.Center)
               .onClick(() => this.onSelect(item))
+              .gesture(
+                LongPressGesture({ duration: 500 })
+                  .onAction(() => this.onEdit(item))
+              )
             }
           })
         }

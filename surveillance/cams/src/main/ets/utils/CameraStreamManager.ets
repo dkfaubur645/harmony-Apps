@@ -31,6 +31,9 @@ export interface StreamStatus {
   zoomMin: number;
   zoomMax: number;
   audioMuted: boolean;
+  previewWidth: number;
+  previewHeight: number;
+  cameraOrientation: number;
 }
 
 export interface VideoConfig {
@@ -75,10 +78,16 @@ export class CameraStreamManager {
   private personDetector: PersonDetector;
   private imageArrivalCount: number = 0;
 
-  private width: number = 640;
-  private height: number = 480;
-  private bitrate: number = 1_200_000;
+  // 分辨率不再由外部选择：UI 上报当前预览盒显示比例，CameraStreamManager 从设备支持的
+  // profiles 中选择“按 cameraOrientation 转换后显示比例”最接近的档位；推流编码器尺寸与
+  // videoProfile 严格一致，UI 负责 letterbox，绝不拉伸。
+  private previewWidth: number = 1920;
+  private previewHeight: number = 1440;
+  private cameraOrientation: number = 0;
+  private targetDisplayAspectRatio: number = 3 / 4;
+  private bitrate: number = 4_500_000;
   private framerate: number = 30;
+  private qualityMultiplier: number = 1.0;
   private torchSupported: boolean = false;
   private torchOn: boolean = false;
   private zoomRange: number[] = [1, 1];
@@ -127,44 +136,124 @@ export class CameraStreamManager {
   }
 
   getVideoConfig(): VideoConfig {
-    return { width: this.width, height: this.height, bitrate: this.bitrate, framerate: this.framerate };
+    return { width: this.previewWidth, height: this.previewHeight, bitrate: this.bitrate, framerate: this.framerate };
   }
 
-  setVideoConfig(width: number, height: number, bitrate: number, framerate: number): boolean {
+  /**
+   * 配置画质与帧率。分辨率不再由外部指定，而是根据 UI 当前预览盒显示比例自动选择
+   * 设备支持的最匹配档位。码率随实际尺寸自适应计算。streaming 期间禁止修改。
+   */
+  setVideoConfig(qualityMultiplier: number, framerate: number): boolean {
     if (this.streaming) {
       console.warn(`${TAG} setVideoConfig: cannot change while streaming`);
       return false;
     }
-    this.width = width;
-    this.height = height;
-    this.bitrate = bitrate;
+    this.qualityMultiplier = qualityMultiplier;
     this.framerate = framerate;
-    console.info(`${TAG} setVideoConfig: ${width}x${height} bitrate=${bitrate} fps=${framerate}`);
+    // 码率依赖实际生效尺寸，重新计算（若尺寸尚未确定，用当前 previewWidth/Height）。
+    this.bitrate = this.computeBitrateFor(this.previewWidth, this.previewHeight);
+    console.info(`${TAG} setVideoConfig: qualityMultiplier=${qualityMultiplier} fps=${framerate}, ` +
+      `currentSize=${this.previewWidth}x${this.previewHeight} bitrate=${this.bitrate}`);
     return true;
   }
 
   /**
-   * Select the best video profile: prefer an exact size match whose frameRateRange covers
-   * the requested framerate; fall back to the same size ignoring framerate; finally fall
-   * back to the first available profile. This lets 60fps work when the hardware supports it
-   * while degrading gracefully (clamped by the camera) when it doesn't.
+   * 设置 UI 当前预览盒的目标显示比例(宽/高)。Manager 会根据 cameraOrientation 把每个
+   * profile 转成显示方向后的比例，再选择最接近该比例的档位。streaming 期间不重配。
+   */
+  setTargetDisplayAspectRatio(ratio: number): boolean {
+    if (ratio <= 0 || ratio !== ratio) {
+      return false;
+    }
+    const normalized = Math.max(0.1, Math.min(10, ratio));
+    if (Math.abs(this.targetDisplayAspectRatio - normalized) < 0.001) {
+      return false;
+    }
+    this.targetDisplayAspectRatio = normalized;
+    console.info(`${TAG} setTargetDisplayAspectRatio: ${normalized.toFixed(3)}`);
+    return !this.streaming;
+  }
+
+  private aspectRatioOf(w: number, h: number): number {
+    return Math.max(1, w) / Math.max(1, h);
+  }
+
+  /**
+   * 在设备支持的 profiles 中挑选目标档位：根据 cameraOrientation 把 profile 的原始尺寸
+   * 转换为 UI 显示方向后的比例，优先选择最接近 targetDisplayAspectRatio 的档位；比例
+   * 接近时选择更高分辨率。videoProfiles 额外优先满足目标 fps 的候选。
+   */
+  private pickProfileForScreen(profiles: camera.Profile[]): camera.Profile {
+    if (profiles.length === 0) {
+      throw new Error('no profiles available');
+    }
+    const videoProfiles = profiles as camera.VideoProfile[];
+    const fpsOk = videoProfiles.filter((p: camera.VideoProfile) => {
+      const r = p.frameRateRange;
+      return r && r.min <= this.framerate && this.framerate <= r.max;
+    });
+    const pool = (fpsOk.length > 0 ? fpsOk : profiles) as camera.Profile[];
+
+    let best = pool[0];
+    let bestKey = this.profileRankKey(best);
+    for (let i = 1; i < pool.length; i++) {
+      const key = this.profileRankKey(pool[i]);
+      if (key < bestKey) {
+        best = pool[i];
+        bestKey = key;
+      }
+    }
+    console.info(`${TAG} pickProfile: targetDisplayRatio=${this.targetDisplayAspectRatio.toFixed(3)}, ` +
+      `picked=${best.size.width}x${best.size.height}, displayRatio=${this.displayAspectRatioOf(best).toFixed(3)}, ` +
+      `fromPool=${fpsOk.length > 0 ? 'fpsOk(' + fpsOk.length + ')' : 'all(' + profiles.length + ')'}`);
+    return best;
+  }
+
+  private displayAspectRatioOf(p: camera.Profile): number {
+    if (this.cameraOrientation === 90 || this.cameraOrientation === 270) {
+      return this.aspectRatioOf(p.size.height, p.size.width);
+    }
+    return this.aspectRatioOf(p.size.width, p.size.height);
+  }
+
+  /**
+   * 排序键：优先显示比例接近目标预览盒；比例相同/接近时优先高像素档位。
+   * 将 ratioDiff 放大为主排序键，area 使用负数作为次排序键。
+   */
+  private profileRankKey(p: camera.Profile): number {
+    const displayRatio = this.displayAspectRatioOf(p);
+    const ratioDiff = Math.abs(displayRatio - this.targetDisplayAspectRatio) / this.targetDisplayAspectRatio;
+    const area = p.size.width * p.size.height;
+    return ratioDiff * 1e12 - area;
+  }
+
+  /**
+   * 码率自适应：锚定 1080p(2,073,600px)均衡 = 4.5Mbps，按 √(实际像素 / 参考像素) 缩放，
+   * 再乘以画质档位与帧率因子(30fps 为基准)。实际分辨率更高时码率相应升高，反之降低。
+   */
+  private computeBitrateFor(w: number, h: number): number {
+    const base1080pBalanced = 4_500_000;
+    const refPixels = 1920 * 1080;
+    const factor = Math.sqrt(Math.max(1, w * h) / refPixels);
+    const fpsFactor = this.framerate / 30;
+    return Math.round(base1080pBalanced * factor * this.qualityMultiplier * fpsFactor);
+  }
+
+  /**
+   * Select the video profile for the streaming VideoOutput. Uses the same target display ratio
+   * as the preview path. IMPORTANT: does NOT mutate previewWidth/previewHeight — those hold the
+   * preview surface size (set in initPreview) and drive the UI's letterbox aspectRatio.
+   * Overwriting them here would desync the preview surface from the container and stretch the
+   * preview once streaming starts. We only recompute bitrate from the video size.
    */
   private selectVideoProfile(profiles: camera.VideoProfile[]): camera.VideoProfile {
-    const sameSize = profiles.filter((p: camera.VideoProfile) =>
-      p.size.width === this.width && p.size.height === this.height);
-    if (sameSize.length > 0) {
-      const withFps = sameSize.find((p: camera.VideoProfile) => {
-        const range = p.frameRateRange;
-        return range && range.min <= this.framerate && this.framerate <= range.max;
-      });
-      const chosen = withFps ?? sameSize[0];
-      const range = chosen.frameRateRange;
-      console.info(`${TAG} selectVideoProfile: ${chosen.size.width}x${chosen.size.height}, ` +
-        `frameRateRange=${range ? range.min + '-' + range.max : 'n/a'}, requestedFps=${this.framerate}`);
-      return chosen;
-    }
-    console.info(`${TAG} selectVideoProfile: no exact size match, using first profile`);
-    return profiles[0];
+    const chosen = this.pickProfileForScreen(profiles) as camera.VideoProfile;
+    this.bitrate = this.computeBitrateFor(chosen.size.width, chosen.size.height);
+    const range = chosen.frameRateRange;
+    console.info(`${TAG} selectVideoProfile: video=${chosen.size.width}x${chosen.size.height}, ` +
+      `preview=${this.previewWidth}x${this.previewHeight} (unchanged), ` +
+      `frameRateRange=${range ? range.min + '-' + range.max : 'n/a'}, requestedFps=${this.framerate}, bitrate=${this.bitrate}`);
+    return chosen;
   }
 
   setAudioMuted(muted: boolean): void {
@@ -505,6 +594,9 @@ export class CameraStreamManager {
       zoomMin: this.zoomRange[0],
       zoomMax: this.zoomRange[1],
       audioMuted: this.audioMuted,
+      previewWidth: this.previewWidth,
+      previewHeight: this.previewHeight,
+      cameraOrientation: this.cameraOrientation,
     };
   }
 
@@ -586,7 +678,8 @@ export class CameraStreamManager {
       }
 
       const cameraDevice = this.useFrontCamera ? cameras[cameras.length - 1] : cameras[0];
-      console.info(`${TAG} initPreview: selected camera index=${this.useFrontCamera ? cameras.length - 1 : 0}, id=${cameraDevice.cameraId}`);
+      this.cameraOrientation = cameraDevice.cameraOrientation ?? 0;
+      console.info(`${TAG} initPreview: selected camera index=${this.useFrontCamera ? cameras.length - 1 : 0}, id=${cameraDevice.cameraId}, orientation=${this.cameraOrientation}`);
 
       const outputCapability = this.cameraManager.getSupportedOutputCapability(cameraDevice, camera.SceneMode.NORMAL_VIDEO);
       console.info(`${TAG} initPreview: previewProfiles count=${outputCapability.previewProfiles.length}, videoProfiles count=${outputCapability.videoProfiles.length}`);
@@ -597,10 +690,13 @@ export class CameraStreamManager {
       await this.cameraInput.open();
       console.info(`${TAG} initPreview: CameraInput opened`);
 
-      const previewProfile = outputCapability.previewProfiles.find((p: camera.Profile) => {
-        return p.size.width === this.width && p.size.height === this.height;
-      }) ?? outputCapability.previewProfiles[0];
-      console.info(`${TAG} initPreview: previewProfile size=${previewProfile.size.width}x${previewProfile.size.height}, format=${previewProfile.format}`);
+      // 根据 UI 当前预览盒比例 + cameraOrientation，从 previewProfiles 挑显示比例最接近的
+      // 档位作为预览权威尺寸；UI 继续按该实际尺寸 letterbox，绝不拉伸。
+      const previewProfile = this.pickProfileForScreen(outputCapability.previewProfiles);
+      this.previewWidth = previewProfile.size.width;
+      this.previewHeight = previewProfile.size.height;
+      this.bitrate = this.computeBitrateFor(previewProfile.size.width, previewProfile.size.height);
+      console.info(`${TAG} initPreview: previewProfile size=${previewProfile.size.width}x${previewProfile.size.height}, format=${previewProfile.format}, bitrate=${this.bitrate}`);
       console.info(`${TAG} initPreview: creating PreviewOutput with surfaceId=${previewSurfaceId}...`);
       this.previewOutput = this.cameraManager.createPreviewOutput(previewProfile, previewSurfaceId);
       console.info(`${TAG} initPreview: PreviewOutput created`);
@@ -679,8 +775,21 @@ export class CameraStreamManager {
       return;
     }
     try {
-      console.info(`${TAG} startStream: creating encoder ${this.width}x${this.height} bitrate=${this.bitrate} fps=${this.framerate}...`);
-      this.encoderSurfaceId = createEncoder(this.width, this.height, this.bitrate, this.framerate,
+      // 先确定推流用的 video profile(目标比例),编码器尺寸必须与之一致,否则编码会变形。
+      let videoProfile: camera.VideoProfile | null = null;
+      if (this.cameraManager && this.session) {
+        const cameras = this.cameraManager.getSupportedCameras();
+        const cameraDevice = this.useFrontCamera ? cameras[cameras.length - 1] : cameras[0];
+        const outputCapability = this.cameraManager.getSupportedOutputCapability(cameraDevice, camera.SceneMode.NORMAL_VIDEO);
+        const vp = this.selectVideoProfile(outputCapability.videoProfiles);
+        videoProfile = vp;
+        console.info(`${TAG} startStream: videoProfile size=${vp.size.width}x${vp.size.height}`);
+      }
+      const encW = videoProfile ? videoProfile.size.width : this.previewWidth;
+      const encH = videoProfile ? videoProfile.size.height : this.previewHeight;
+
+      console.info(`${TAG} startStream: creating encoder ${encW}x${encH} bitrate=${this.bitrate} fps=${this.framerate}...`);
+      this.encoderSurfaceId = createEncoder(encW, encH, this.bitrate, this.framerate,
         (frame: EncodedFrame) => {
           this.onEncodedFrame(frame);
         });
@@ -722,15 +831,8 @@ export class CameraStreamManager {
         console.info(`${TAG} startStream: RTSP server started`);
       }
 
-      if (this.cameraManager && this.session) {
+      if (videoProfile && this.cameraManager && this.session) {
         console.info(`${TAG} startStream: creating VideoOutput...`);
-        const cameras = this.cameraManager.getSupportedCameras();
-        const cameraDevice = this.useFrontCamera ? cameras[cameras.length - 1] : cameras[0];
-        const outputCapability = this.cameraManager.getSupportedOutputCapability(cameraDevice, camera.SceneMode.NORMAL_VIDEO);
-
-        const videoProfile = this.selectVideoProfile(outputCapability.videoProfiles);
-        console.info(`${TAG} startStream: videoProfile size=${videoProfile.size.width}x${videoProfile.size.height}`);
-
         this.videoOutput = this.cameraManager.createVideoOutput(videoProfile, this.encoderSurfaceId);
         console.info(`${TAG} startStream: VideoOutput created`);
 
@@ -914,9 +1016,15 @@ export class CameraStreamManager {
       }
       console.info(`${TAG} resumeStream: camera session recreated`);
 
-      // Step 2: Create encoder
-      console.info(`${TAG} resumeStream: creating encoder ${this.width}x${this.height}...`);
-      this.encoderSurfaceId = createEncoder(this.width, this.height, this.bitrate, this.framerate,
+      // Step 2: Resolve video profile first, then create encoder at that exact size (must match).
+      console.info(`${TAG} resumeStream: getting camera list...`);
+      const cameras = this.cameraManager!.getSupportedCameras();
+      const cameraDevice = this.useFrontCamera ? cameras[cameras.length - 1] : cameras[0];
+      const outputCapability = this.cameraManager!.getSupportedOutputCapability(cameraDevice, camera.SceneMode.NORMAL_VIDEO);
+      const videoProfile = this.selectVideoProfile(outputCapability.videoProfiles);
+
+      console.info(`${TAG} resumeStream: creating encoder ${videoProfile.size.width}x${videoProfile.size.height}...`);
+      this.encoderSurfaceId = createEncoder(videoProfile.size.width, videoProfile.size.height, this.bitrate, this.framerate,
         (frame: EncodedFrame) => {
           this.onEncodedFrame(frame);
         });
@@ -930,12 +1038,6 @@ export class CameraStreamManager {
       }
 
       // Step 3: Create video output and add to session
-      console.info(`${TAG} resumeStream: getting camera list...`);
-      const cameras = this.cameraManager!.getSupportedCameras();
-      const cameraDevice = this.useFrontCamera ? cameras[cameras.length - 1] : cameras[0];
-      const outputCapability = this.cameraManager!.getSupportedOutputCapability(cameraDevice, camera.SceneMode.NORMAL_VIDEO);
-      const videoProfile = this.selectVideoProfile(outputCapability.videoProfiles);
-
       console.info(`${TAG} resumeStream: creating VideoOutput...`);
       this.videoOutput = this.cameraManager!.createVideoOutput(videoProfile, this.encoderSurfaceId);
       console.info(`${TAG} resumeStream: VideoOutput created`);
@@ -986,7 +1088,7 @@ export class CameraStreamManager {
     const dev = this.useFrontCamera ? cams[cams.length - 1] : cams[0];
     const cap = this.cameraManager.getSupportedOutputCapability(dev, camera.SceneMode.NORMAL_VIDEO);
     const mainProfile = cap.previewProfiles.find((p: camera.Profile) =>
-      p.size.width === this.width && p.size.height === this.height) ?? cap.previewProfiles[0];
+      p.size.width === this.previewWidth && p.size.height === this.previewHeight) ?? cap.previewProfiles[0];
 
     await this.ensureDetectionChannel(cap, mainProfile);
     if (!this.detectionPreviewOutput) return;
@@ -996,13 +1098,17 @@ export class CameraStreamManager {
     // beginConfig 后须手动 re-add 全部 output(CameraKit 不保留原 session 配置)。
     // 不变量:preview + video + detection 三路。若未来新增其他 output(如 audio),
     // 必须在此处与 detachDetectionChannel 同步 re-add,否则会被静默丢弃。
-    this.session.beginConfig();
-    this.session.addInput(this.cameraInput);
-    this.session.addOutput(this.previewOutput);
-    if (this.videoOutput) this.session.addOutput(this.videoOutput);   // ★ 推流中要保留
-    this.session.addOutput(this.detectionPreviewOutput);
-    await this.session.commitConfig();
-    if (wasRunning) await this.session.start();
+    try {
+      this.session.beginConfig();
+      this.session.addInput(this.cameraInput);
+      this.session.addOutput(this.previewOutput);
+      if (this.videoOutput) this.session.addOutput(this.videoOutput);   // ★ 推流中要保留
+      this.session.addOutput(this.detectionPreviewOutput);
+      await this.session.commitConfig();
+      if (wasRunning) await this.session.start();
+    } catch (e) {
+      console.warn(`${TAG} attachDetectionChannel: session reconfig error: ${(e as Error).message}`);
+    }
     console.info(`${TAG} attachDetectionChannel: session reconfigured`);
   }
 
@@ -1019,12 +1125,16 @@ export class CameraStreamManager {
     this.detectionPreviewOutput = null;
     this.imageReceiver = null;
     // 不变量:见 attachDetectionChannel,preview + video 须 re-add。
-    this.session.beginConfig();
-    this.session.addInput(this.cameraInput);
-    this.session.addOutput(this.previewOutput);
-    if (this.videoOutput) this.session.addOutput(this.videoOutput);   // ★ 保留
-    await this.session.commitConfig();
-    if (wasRunning) await this.session.start();
+    try {
+      this.session.beginConfig();
+      this.session.addInput(this.cameraInput);
+      this.session.addOutput(this.previewOutput);
+      if (this.videoOutput) this.session.addOutput(this.videoOutput);   // ★ 保留
+      await this.session.commitConfig();
+      if (wasRunning) await this.session.start();
+    } catch (e) {
+      console.warn(`${TAG} detachDetectionChannel: session reconfig error: ${(e as Error).message}`);
+    }
     console.info(`${TAG} detachDetectionChannel: session reconfigured`);
   }
 

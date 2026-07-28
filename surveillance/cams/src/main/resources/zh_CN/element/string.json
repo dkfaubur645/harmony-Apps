@@ -1457,28 +1457,12 @@
       "value": "停止推流后可修改"
     },
     {
-      "name": "ipcam_resolution",
-      "value": "分辨率"
-    },
-    {
       "name": "ipcam_quality",
       "value": "画质"
     },
     {
       "name": "ipcam_framerate",
       "value": "帧率"
-    },
-    {
-      "name": "ipcam_resolution_480p",
-      "value": "标清 480p"
-    },
-    {
-      "name": "ipcam_resolution_720p",
-      "value": "高清 720p"
-    },
-    {
-      "name": "ipcam_resolution_1080p",
-      "value": "超清 1080p"
     },
     {
       "name": "ipcam_quality_low",
@@ -1531,6 +1515,14 @@
     {
       "name": "rtmp_select_title",
       "value": "选择 RTMP 设置"
+    },
+    {
+      "name": "rtmp_edit_title",
+      "value": "编辑 RTMP 推流地址"
+    },
+    {
+      "name": "toast_rtmp_setting_updated",
+      "value": "RTMP 设置已更新"
     }
   ]
 }

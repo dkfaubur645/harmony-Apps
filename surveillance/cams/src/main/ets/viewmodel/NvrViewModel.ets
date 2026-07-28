@@ -785,6 +785,17 @@ export class NvrViewModel {
     return newItem;
   }
 
+  async updateRtmpSetting(id: string, name: string, url: string, secret?: string): Promise<void> {
+    const items = await this.loadRtmpSettingsList();
+    const idx = items.findIndex((item: RtmpSettingItem) => item.id === id);
+    if (idx >= 0) {
+      items[idx].name = name;
+      items[idx].url = url;
+      items[idx].secret = secret;
+      await this.saveRtmpSettingsList(items);
+    }
+  }
+
   async deleteRtmpSetting(id: string): Promise<void> {
     let items = await this.loadRtmpSettingsList();
     items = items.filter((item: RtmpSettingItem) => item.id !== id);

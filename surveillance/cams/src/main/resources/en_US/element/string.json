@@ -1453,28 +1453,12 @@
       "value": "Stop streaming to change"
     },
     {
-      "name": "ipcam_resolution",
-      "value": "Resolution"
-    },
-    {
       "name": "ipcam_quality",
       "value": "Quality"
     },
     {
       "name": "ipcam_framerate",
       "value": "Frame Rate"
-    },
-    {
-      "name": "ipcam_resolution_480p",
-      "value": "SD 480p"
-    },
-    {
-      "name": "ipcam_resolution_720p",
-      "value": "HD 720p"
-    },
-    {
-      "name": "ipcam_resolution_1080p",
-      "value": "Full HD 1080p"
     },
     {
       "name": "ipcam_quality_low",
@@ -1527,6 +1511,14 @@
     {
       "name": "rtmp_select_title",
       "value": "Select RTMP Setting"
+    },
+    {
+      "name": "rtmp_edit_title",
+      "value": "Edit RTMP Stream"
+    },
+    {
+      "name": "toast_rtmp_setting_updated",
+      "value": "RTMP setting updated"
     }
   ]
 }

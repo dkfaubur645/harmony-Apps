@@ -10,10 +10,8 @@ import { PrefStore } from '../utils/PrefStore';
 import { rstrOf, rstrNumOf } from '../utils/I18nUtils';
 import {
   showToast,
-  RESOLUTION_OPTIONS,
   QUALITY_OPTIONS,
   FPS_OPTIONS,
-  ResolutionOption,
   QualityOption,
   SnapshotGroup,
   groupSnapshotsByDate,
@@ -53,22 +51,25 @@ export struct ActivityStreamScreen {
   @State detectionFrameSize: FrameSize = { width: 0, height: 0 };
   @State lastEventAt: number = 0;
   @State previewSize: FrameSize = { width: 0, height: 0 };
+  @State actualPreviewSize: FrameSize = { width: 0, height: 0 };
+  @State cameraOrientation: number = 0;
   @StorageLink('isAppForeground') @Watch('onAppForegroundChange') isAppForeground: boolean = true;
   @State torchSupported: boolean = false;
   @State torchOn: boolean = false;
   @State zoomRange: number[] = [1, 1];
   @State zoomRatio: number = 1;
-  @State resolutionKey: string = '480p';
   @State qualityKey: string = 'balanced';
   @State fpsValue: number = 30;
   @State elapsedText: string = '00:00:00';
   @State settingsSheetVisible: boolean = false;
   @State isMuted: boolean = false;
-  @State videoAspectIs169: boolean = false;
   @State isFullscreen: boolean = false;
   @State fullscreenControlsVisible: boolean = true;
   @State screenWidth: number = 0;
   @State screenHeight: number = 0;
+  // 竖屏预览区 Stack 的可用空间（不含黑边的渲染盒）。用于 letterbox 计算真实 XComponent 尺寸。
+  @State previewBoxWidth: number = 0;
+  @State previewBoxHeight: number = 0;
   private fullscreenControlsTimerId: number = -1;
   private streamStartedAtMs: number = 0;
   private elapsedTimerId: number = -1;
@@ -107,6 +108,8 @@ export struct ActivityStreamScreen {
       this.lastEventAt = status.lastEventAt ?? 0;
       this.torchSupported = status.torchSupported;
       this.isMuted = status.audioMuted;
+      this.actualPreviewSize = { width: status.previewWidth, height: status.previewHeight };
+      this.cameraOrientation = status.cameraOrientation ?? 0;
       if (status.zoomMax > status.zoomMin) {
         this.zoomRange = [status.zoomMin, status.zoomMax];
       }
@@ -163,31 +166,37 @@ export struct ActivityStreamScreen {
     this.elapsedText = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   }
 
-  private findResolution(key: string): ResolutionOption {
-    return RESOLUTION_OPTIONS.find((r: ResolutionOption) => r.key === key) ?? RESOLUTION_OPTIONS[0];
+  private previewAspectRatio(): number {
+    if (this.actualPreviewSize.width > 0 && this.actualPreviewSize.height > 0) {
+      // CameraKit 上报的是 sensor/profile 的横向尺寸；竖屏页面里 cameraOrientation=90/270
+      // 会旋转显示，因此 UI 计算 letterbox 必须交换宽高，否则会按横向比例压扁画面。
+      // 全屏已强制横屏，仍使用 profile 原始横向比例。
+      if (!this.isFullscreen && (this.cameraOrientation === 90 || this.cameraOrientation === 270)) {
+        return this.actualPreviewSize.height / this.actualPreviewSize.width;
+      }
+      return this.actualPreviewSize.width / this.actualPreviewSize.height;
+    }
+    // 尺寸尚未就绪时返回 1.0（正方形），等实际尺寸上报后再按真实比例 letterbox，绝不拉伸。
+    return 1.0;
+  }
+
+  /**
+   * 竖屏预览盒的目标比例（宽/高）。取 3:4，与 4:3 相机档位在 cameraOrientation=90/270
+   * 后的竖屏显示比例一致。盒本身背景为黑，若设备只能提供更宽档位也能自然 letterbox。
+   */
+  private previewBoxTargetRatio(): number {
+    return 3 / 4;
   }
 
   private findQuality(key: string): QualityOption {
     return QUALITY_OPTIONS.find((q: QualityOption) => q.key === key) ?? QUALITY_OPTIONS[1];
   }
 
-  private computeBitrate(): number {
-    const res = this.findResolution(this.resolutionKey);
-    const q = this.findQuality(this.qualityKey);
-    // Scale bitrate with frame rate (30fps is the base). Higher fps needs more bits to
-    // avoid quality loss; lower fps uses proportionally less.
-    const fpsFactor = this.fpsValue / 30;
-    return Math.round(res.baseBitrate * q.multiplier * fpsFactor);
-  }
-
+  // 实际生效的尺寸/码率由 manager 决定（分辨率以设备屏幕为准，码率随实际尺寸自适应）。
   private currentOutputText(): string {
-    const res = this.findResolution(this.resolutionKey);
-    return `${res.width}\u00d7${res.height} \u00b7 ${this.fpsValue}fps`;
-  }
-
-  private currentBitrateText(): string {
-    const kbps = Math.round(this.computeBitrate() / 8 / 1000);
-    return `${kbps}KB/s`;
+    const cfg = this.streamManager?.getVideoConfig();
+    if (!cfg) return `${this.fpsValue}fps`;
+    return `${cfg.width}\u00d7${cfg.height} \u00b7 ${cfg.framerate}fps`;
   }
 
   private enterFullscreen(): void {
@@ -253,8 +262,7 @@ export struct ActivityStreamScreen {
 
   private getFullscreenVideoWidth(): Length {
     if (this.screenWidth <= 0 || this.screenHeight <= 0) return '100%';
-    const res = this.findResolution(this.resolutionKey);
-    const videoAspect = res.width / res.height;
+    const videoAspect = this.previewAspectRatio();
     const screenAspect = this.screenWidth / this.screenHeight;
     if (videoAspect > screenAspect) {
       return this.screenWidth;
@@ -265,13 +273,39 @@ export struct ActivityStreamScreen {
 
   private getFullscreenVideoHeight(): Length {
     if (this.screenWidth <= 0 || this.screenHeight <= 0) return '100%';
-    const res = this.findResolution(this.resolutionKey);
-    const videoAspect = res.width / res.height;
+    const videoAspect = this.previewAspectRatio();
     const screenAspect = this.screenWidth / this.screenHeight;
     if (videoAspect > screenAspect) {
       return Math.round(this.screenWidth / videoAspect);
     } else {
       return this.screenHeight;
+    }
+  }
+
+  /**
+   * 竖屏预览区的 letterbox 宽：在可用盒(previewBoxWidth × previewBoxHeight)内，按视频
+   * 真实比例缩放，保证不拉伸。视频更宽→宽撑满，高按比例算（上下留黑边）；视频更高→
+   * 高撑满，宽按比例算（左右留黑边）。
+   */
+  private getPortraitVideoWidth(): Length {
+    if (this.previewBoxWidth <= 0 || this.previewBoxHeight <= 0) return '100%';
+    const videoAspect = this.previewAspectRatio();
+    const boxAspect = this.previewBoxWidth / this.previewBoxHeight;
+    if (videoAspect >= boxAspect) {
+      return this.previewBoxWidth;
+    } else {
+      return Math.round(this.previewBoxHeight * videoAspect);
+    }
+  }
+
+  private getPortraitVideoHeight(): Length {
+    if (this.previewBoxWidth <= 0 || this.previewBoxHeight <= 0) return '100%';
+    const videoAspect = this.previewAspectRatio();
+    const boxAspect = this.previewBoxWidth / this.previewBoxHeight;
+    if (videoAspect >= boxAspect) {
+      return Math.round(this.previewBoxWidth / videoAspect);
+    } else {
+      return this.previewBoxHeight;
     }
   }
 
@@ -284,13 +318,11 @@ export struct ActivityStreamScreen {
   private async loadSavedSettings(): Promise<void> {
     if (!this.prefStore) return;
     const savedMode = await this.prefStore.getString('ipcam_stream_mode', 'rtsp');
-    const savedResolution = await this.prefStore.getString('ipcam_resolution', '480p');
     const savedQuality = await this.prefStore.getString('ipcam_quality', 'balanced');
     const savedFps = await this.prefStore.getNumber('ipcam_fps', 30);
     const savedPersonDetection = await this.prefStore.getBoolean('ipcam_person_detection', false);
 
     this.selectedStreamTool = savedMode === 'rtmp' ? 'rtmp' : 'rtsp';
-    this.resolutionKey = this.findResolution(savedResolution).key;
     this.qualityKey = this.findQuality(savedQuality).key;
     this.fpsValue = FPS_OPTIONS.includes(savedFps) ? savedFps : 30;
 
@@ -300,8 +332,8 @@ export struct ActivityStreamScreen {
     if (this.selectedStreamTool === 'rtmp') {
       manager.setRtmpConfig(this.rtmpUrlInput, this.rtmpStreamKeyInput, this.rtmpUsernameInput, this.rtmpPasswordInput);
     }
-    const res = this.findResolution(this.resolutionKey);
-    const applied = manager.setVideoConfig(res.width, res.height, this.computeBitrate(), this.fpsValue);
+    // 分辨率不再由 UI 选择，统一以设备屏幕分辨率为准；此处只传画质档位与帧率。
+    const applied = manager.setVideoConfig(this.findQuality(this.qualityKey).multiplier, this.fpsValue);
     if (applied && manager.isPreviewReady() && !this.isStreaming) {
       await manager.restartPreview();
       this.torchSupported = manager.hasTorchSupport();
@@ -317,13 +349,11 @@ export struct ActivityStreamScreen {
 
   private applyVideoConfig(): void {
     const manager = this.streamManager;
-    this.prefStore?.putString('ipcam_resolution', this.resolutionKey);
     this.prefStore?.putString('ipcam_quality', this.qualityKey);
     this.prefStore?.putNumber('ipcam_fps', this.fpsValue);
     if (!manager) return;
-    const res = this.findResolution(this.resolutionKey);
-    const bitrate = this.computeBitrate();
-    const applied = manager.setVideoConfig(res.width, res.height, bitrate, this.fpsValue);
+    // 分辨率由 manager 按设备屏幕自动选择；UI 只传画质档位与帧率。
+    const applied = manager.setVideoConfig(this.findQuality(this.qualityKey).multiplier, this.fpsValue);
     if (applied && manager.isPreviewReady() && !this.isStreaming) {
       manager.restartPreview().then(() => {
         this.torchSupported = manager.hasTorchSupport();
@@ -334,12 +364,6 @@ export struct ActivityStreamScreen {
         console.error(`ActivityStreamScreen applyVideoConfig: restartPreview failed: ${e.message}`);
       });
     }
-  }
-
-  private onSelectResolution(key: string): void {
-    if (this.isStreaming || this.resolutionKey === key) return;
-    this.resolutionKey = key;
-    this.applyVideoConfig();
   }
 
   private onSelectQuality(key: string): void {
@@ -431,22 +455,6 @@ export struct ActivityStreamScreen {
   }
 
   @Builder
-  ResolutionChip(opt: ResolutionOption) {
-    Text(rstrOf(this, opt.labelKey))
-      .fontSize(13)
-      .fontColor(this.resolutionKey === opt.key ? this.onPrimaryColor : this.onSurfaceColor)
-      .fontWeight(this.resolutionKey === opt.key ? FontWeight.Medium : FontWeight.Normal)
-      .layoutWeight(1)
-      .textAlign(TextAlign.Center)
-      .padding({ top: 9, bottom: 9 })
-      .backgroundColor(this.resolutionKey === opt.key ? this.accentColor : this.surfaceVariantColor)
-      .borderRadius(10)
-      .opacity(this.isStreaming ? 0.5 : 1)
-      .enabled(!this.isStreaming)
-      .onClick(() => this.onSelectResolution(opt.key))
-  }
-
-  @Builder
   QualityChip(opt: QualityOption) {
     Text(rstrOf(this, opt.labelKey))
       .fontSize(13)
@@ -497,18 +505,13 @@ export struct ActivityStreamScreen {
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
-      Text($r('app.string.ipcam_resolution'))
+      // 实际分辨率以设备屏幕为准（见 CameraStreamManager.pickProfileForScreen），
+      // 此处只显示，不再提供选择器。绝不允许拉伸画面，允许黑边。
+      Text(this.currentOutputText())
         .fontSize(12)
         .fontColor(this.onSurfaceVariantColor)
         .margin({ top: 14 })
         .width('100%')
-      Row({ space: 8 }) {
-        ForEach(RESOLUTION_OPTIONS, (opt: ResolutionOption) => {
-          this.ResolutionChip(opt)
-        }, (opt: ResolutionOption) => opt.key)
-      }
-      .width('100%')
-      .margin({ top: 6 })
 
       Text($r('app.string.ipcam_quality'))
         .fontSize(12)
@@ -879,7 +882,7 @@ export struct ActivityStreamScreen {
             // Stack: video + bottom control overlay. Pattern mirrors cameraviewer/LivePage:
             // XComponent (SURFACE) on the bottom; a Transparent control overlay on top so its
             // buttons are hittable while empty areas pass touches through to the surface.
-            Stack({ alignContent: Alignment.Bottom }) {
+            Stack({ alignContent: Alignment.Center }) {
               XComponent({
                 id: 'rtspCameraPreview',
                 type: XComponentType.SURFACE,
@@ -899,8 +902,9 @@ export struct ActivityStreamScreen {
                   });
                 }
               })
-              .width('100%')
-              .height('100%')
+              // ★ letterbox:按视频真实比例在可用盒内计算精确宽高，绝不拉伸；外层 Stack 背景填黑做黑边。
+              .width(this.getPortraitVideoWidth())
+              .height(this.getPortraitVideoHeight())
               .onAreaChange((_old: Area, newArea: Area) => {
                 this.previewSize = {
                   width: newArea.width as number,
@@ -962,9 +966,29 @@ export struct ActivityStreamScreen {
               })
               .hitTestBehavior(HitTestMode.Transparent)
             }
+            // 预览盒:取竖屏显示比例 3:4。对于 cameraOrientation=90/270 的 4:3 相机档位，
+            // UI 会交换宽高后正好匹配该盒；其他比例则在黑底中居中 letterbox，绝不拉伸。
             .layoutWeight(1)
-            .aspectRatio(this.videoAspectIs169 ? 16 / 9 : 4 / 3)
+            .aspectRatio(this.previewBoxTargetRatio())
             .backgroundColor('#000000')
+            .onAreaChange((_old: Area, newArea: Area) => {
+              this.previewBoxWidth = Math.round(newArea.width as number);
+              this.previewBoxHeight = Math.round(newArea.height as number);
+              if (this.previewBoxWidth > 0 && this.previewBoxHeight > 0) {
+                const ratio = this.previewBoxWidth / this.previewBoxHeight;
+                const shouldRestart = this.streamManager?.setTargetDisplayAspectRatio(ratio) ?? false;
+                if (shouldRestart && this.streamManager?.isPreviewReady() && !this.isStreaming) {
+                  this.streamManager.restartPreview().then(() => {
+                    this.torchSupported = this.streamManager?.hasTorchSupport() ?? false;
+                    this.torchOn = this.streamManager?.isTorchOn() ?? false;
+                    this.zoomRange = this.streamManager?.getZoomRange() ?? [1, 1];
+                    this.zoomRatio = this.streamManager?.getZoomRatio() ?? 1;
+                  }).catch((e: Error) => {
+                    console.error(`ActivityStreamScreen previewBox ratio restartPreview failed: ${e.message}`);
+                  });
+                }
+              }
+            })
 
             // Right-side control buttons
             Column({ space: 0 }) {

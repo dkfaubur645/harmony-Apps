@@ -11,25 +11,11 @@ export function showToast(message: string): void {
   }
 }
 
-export interface ResolutionOption {
-  key: string;
-  labelKey: string;
-  width: number;
-  height: number;
-  baseBitrate: number;
-}
-
 export interface QualityOption {
   key: string;
   labelKey: string;
   multiplier: number;
 }
-
-export const RESOLUTION_OPTIONS: ResolutionOption[] = [
-  { key: '480p', labelKey: 'ipcam_resolution_480p', width: 640, height: 480, baseBitrate: 1_200_000 },
-  { key: '720p', labelKey: 'ipcam_resolution_720p', width: 1280, height: 720, baseBitrate: 2_500_000 },
-  { key: '1080p', labelKey: 'ipcam_resolution_1080p', width: 1920, height: 1080, baseBitrate: 4_500_000 },
-];
 
 export const QUALITY_OPTIONS: QualityOption[] = [
   { key: 'low', labelKey: 'ipcam_quality_low', multiplier: 0.6 },

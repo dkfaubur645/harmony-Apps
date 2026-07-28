@@ -108,6 +108,7 @@ struct MainPage {
   @State rtmpAddName: string = '';
   @State rtmpAddUrl: string = '';
   @State rtmpAddSecret: string = '';
+  @State rtmpEditId: string = '';
   @State rtmpSettingsList: RtmpSettingItem[] = [];
   @State rtmpSettingsSelectedId: string = '';
   @State viewingSnapshotIndex: number = -1;
@@ -711,6 +712,15 @@ struct MainPage {
           },
           onAdd: () => {
             this.showRtmpSettingsManager = false;
+            this.rtmpEditId = '';
+            this.showRtmpAddDialog = true;
+          },
+          onEdit: (item: RtmpSettingItem) => {
+            this.showRtmpSettingsManager = false;
+            this.rtmpEditId = item.id;
+            this.rtmpAddName = item.name;
+            this.rtmpAddUrl = item.url;
+            this.rtmpAddSecret = item.secret ?? '';
             this.showRtmpAddDialog = true;
           },
           onDelete: (item: RtmpSettingItem) => {
@@ -729,7 +739,7 @@ struct MainPage {
       if (this.showRtmpAddDialog) {
         Column() {
           Column() {
-            Text($r('app.string.rtmp_add_title'))
+            Text(this.rtmpEditId ? $r('app.string.rtmp_edit_title') : $r('app.string.rtmp_add_title'))
               .fontSize(20)
               .fontColor(this.colors.onSurface)
               .fontWeight(FontWeight.Bold)
@@ -795,6 +805,7 @@ struct MainPage {
                   this.rtmpAddName = '';
                   this.rtmpAddUrl = '';
                   this.rtmpAddSecret = '';
+                  this.rtmpEditId = '';
                   this.showRtmpSettingsManager = true;
                 })
 
@@ -819,15 +830,40 @@ struct MainPage {
                     return;
                   }
                   const secret = this.rtmpAddSecret.trim();
-                  this.vm?.addRtmpSetting(name, url, secret || undefined).then((newItem: RtmpSettingItem) => {
-                    this.rtmpSettingsList = [...this.rtmpSettingsList, newItem];
-                    this.showRtmpAddDialog = false;
-                    this.rtmpAddName = '';
-                    this.rtmpAddUrl = '';
-                    this.rtmpAddSecret = '';
-                    this.showRtmpSettingsManager = true;
-                    safeShowToast(rstrOf(this, 'toast_rtmp_setting_saved'));
-                  });
+                  if (this.rtmpEditId) {
+                    this.vm?.updateRtmpSetting(this.rtmpEditId, name, url, secret || undefined).then(() => {
+                      this.rtmpSettingsList = this.rtmpSettingsList.map((i: RtmpSettingItem) => {
+                        if (i.id === this.rtmpEditId) {
+                          const updated: RtmpSettingItem = {
+                            id: i.id,
+                            name: name,
+                            url: url,
+                            secret: secret || undefined,
+                          };
+                          return updated;
+                        }
+                        return i;
+                      });
+                      this.showRtmpAddDialog = false;
+                      this.rtmpAddName = '';
+                      this.rtmpAddUrl = '';
+                      this.rtmpAddSecret = '';
+                      this.rtmpEditId = '';
+                      this.showRtmpSettingsManager = true;
+                      safeShowToast(rstrOf(this, 'toast_rtmp_setting_updated'));
+                    });
+                  } else {
+                    this.vm?.addRtmpSetting(name, url, secret || undefined).then((newItem: RtmpSettingItem) => {
+                      this.rtmpSettingsList = [...this.rtmpSettingsList, newItem];
+                      this.showRtmpAddDialog = false;
+                      this.rtmpAddName = '';
+                      this.rtmpAddUrl = '';
+                      this.rtmpAddSecret = '';
+                      this.rtmpEditId = '';
+                      this.showRtmpSettingsManager = true;
+                      safeShowToast(rstrOf(this, 'toast_rtmp_setting_saved'));
+                    });
+                  }
                 })
             }
             .width('100%')
