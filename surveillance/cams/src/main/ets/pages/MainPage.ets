@@ -107,6 +107,7 @@ struct MainPage {
   @State showRtmpAddDialog: boolean = false;
   @State rtmpAddName: string = '';
   @State rtmpAddUrl: string = '';
+  @State rtmpAddSecret: string = '';
   @State rtmpSettingsList: RtmpSettingItem[] = [];
   @State rtmpSettingsSelectedId: string = '';
   @State viewingSnapshotIndex: number = -1;
@@ -761,8 +762,23 @@ struct MainPage {
               .backgroundColor(this.colors.surfaceVariant)
               .borderRadius(8)
               .width('100%')
-              .margin({ top: 6, bottom: 24 })
+              .margin({ top: 6, bottom: 16 })
               .onChange((v: string) => { this.rtmpAddUrl = v; })
+
+            Text($r('app.string.rtmp_setting_secret'))
+              .fontSize(14)
+              .fontColor(this.colors.onSurfaceVariant)
+              .width('100%')
+              .textAlign(TextAlign.Start)
+            TextInput({ text: this.rtmpAddSecret, placeholder: $r('app.string.rtmp_setting_secret_hint') })
+              .fontSize(14)
+              .fontColor(this.colors.onSurface)
+              .placeholderColor(this.colors.placeholderColor)
+              .backgroundColor(this.colors.surfaceVariant)
+              .borderRadius(8)
+              .width('100%')
+              .margin({ top: 6, bottom: 24 })
+              .onChange((v: string) => { this.rtmpAddSecret = v; })
 
             Row({ space: 12 }) {
               Text($r('app.string.rtmp_setting_cancel'))
@@ -778,6 +794,7 @@ struct MainPage {
                   this.showRtmpAddDialog = false;
                   this.rtmpAddName = '';
                   this.rtmpAddUrl = '';
+                  this.rtmpAddSecret = '';
                   this.showRtmpSettingsManager = true;
                 })
 
@@ -801,11 +818,13 @@ struct MainPage {
                     safeShowToast(rstrOf(this, 'toast_rtmp_url_required'));
                     return;
                   }
-                  this.vm?.addRtmpSetting(name, url).then((newItem: RtmpSettingItem) => {
+                  const secret = this.rtmpAddSecret.trim();
+                  this.vm?.addRtmpSetting(name, url, secret || undefined).then((newItem: RtmpSettingItem) => {
                     this.rtmpSettingsList = [...this.rtmpSettingsList, newItem];
                     this.showRtmpAddDialog = false;
                     this.rtmpAddName = '';
                     this.rtmpAddUrl = '';
+                    this.rtmpAddSecret = '';
                     this.showRtmpSettingsManager = true;
                     safeShowToast(rstrOf(this, 'toast_rtmp_setting_saved'));
                   });

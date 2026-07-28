@@ -777,9 +777,9 @@ export class NvrViewModel {
     await this.prefs.putString('rtmp_settings_list', JSON.stringify(items));
   }
 
-  async addRtmpSetting(name: string, url: string): Promise<RtmpSettingItem> {
+  async addRtmpSetting(name: string, url: string, secret?: string): Promise<RtmpSettingItem> {
     const items = await this.loadRtmpSettingsList();
-    const newItem: RtmpSettingItem = { id: generateUUID(), name, url };
+    const newItem: RtmpSettingItem = { id: generateUUID(), name, url, secret };
     items.push(newItem);
     await this.saveRtmpSettingsList(items);
     return newItem;
@@ -800,6 +800,9 @@ export class NvrViewModel {
     // Apply to active settings
     this.uiState.settings.rtmpUrlInput = item.url;
     await this.prefs.putString('rtmp_push_url', item.url);
+    const secret = item.secret ?? '';
+    this.uiState.settings.rtmpStreamKeyInput = secret;
+    await this.prefs.putString('rtmp_push_stream_key', secret);
   }
 
   async onBgPlaybackChange(v: boolean): Promise<void> {

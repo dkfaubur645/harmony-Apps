@@ -4,6 +4,7 @@ export interface RtmpSettingItem {
   id: string;
   name: string;
   url: string;
+  secret?: string;
 }
 
 @Component

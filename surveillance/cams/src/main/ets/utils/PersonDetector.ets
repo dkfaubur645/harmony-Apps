@@ -23,6 +23,12 @@ export const PERSON_LABEL_IDS: ReadonlySet<number> = new Set([13, 8, 5]);
 export const MIN_CONFIDENCE = 0.5;
 export const MIN_BOX_AREA_RATIO = 0.002;
 
+// NMS 的 IoU 阈值。通用 ObjectDetector 常对同一物理人输出多个高度重叠候选框
+// (例如 label 13 + label 8,或同 label 多个抖动框),不经去重会出现"一个人
+// 两个红框 / 文字显示 2 人"的 bug。IoU ≥ 该阈值视为同一人,保留最高分。
+// 0.45 是目标检测中常用的"同实例"判定阈值。
+export const NMS_IOU_THRESHOLD = 0.45;
+
 // 检测器输出的对象类型(spec §5.4)。用结构类型避免直接 import visionBase 的内部类型。
 interface DetectedRawObject {
   labels: number[];
@@ -40,16 +46,63 @@ interface SeiPayloadJson {
   box: number[][];
 }
 
+/** 两个检测框的交并比(IoU)。无交集返回 0。纯函数。 */
+export function boxIoU(a: DetectedPerson, b: DetectedPerson): number {
+  const aB = a.bounds;
+  const bB = b.bounds;
+  const ax2 = aB.left + aB.width;
+  const ay2 = aB.top + aB.height;
+  const bx2 = bB.left + bB.width;
+  const by2 = bB.top + bB.height;
+  const interLeft = Math.max(aB.left, bB.left);
+  const interTop = Math.max(aB.top, bB.top);
+  const interRight = Math.min(ax2, bx2);
+  const interBottom = Math.min(ay2, by2);
+  const interW = interRight - interLeft;
+  const interH = interBottom - interTop;
+  if (interW <= 0 || interH <= 0) return 0;
+  const interArea = interW * interH;
+  const unionArea = aB.width * aB.height + bB.width * bB.height - interArea;
+  return unionArea > 0 ? interArea / unionArea : 0;
+}
+
+/**
+ * 非极大值抑制(NMS):合并高度重叠的框,每个"物理人"只留最高分框。
+ * 贪心算法:按分数降序,逐个确认最高分剩余框,删除与之 IoU ≥ 阈值的所有框。
+ * 纯函数,稳定排序不依赖输入顺序。
+ */
+export function suppressOverlapping(
+  persons: DetectedPerson[],
+  iouThreshold: number = NMS_IOU_THRESHOLD
+): DetectedPerson[] {
+  if (persons.length <= 1) return persons.slice();
+
+  // 按置信度降序(稳定:同分保留原顺序)
+  const sorted = persons.slice().sort((a, b) => b.confidence - a.confidence);
+  const suppressed = new Array<boolean>(sorted.length).fill(false);
+
+  for (let i = 0; i < sorted.length; i++) {
+    if (suppressed[i]) continue;
+    for (let j = i + 1; j < sorted.length; j++) {
+      if (suppressed[j]) continue;
+      if (boxIoU(sorted[i], sorted[j]) >= iouThreshold) {
+        suppressed[j] = true;
+      }
+    }
+  }
+  return sorted.filter((_, idx) => !suppressed[idx]);
+}
+
 /**
  * 从 detector 原始输出过滤出"可信的人"。
  * 纯函数,无副作用,可单元测试。
  *
- * 三个过滤条件全部满足才保留:
- *  - label ∈ PERSON_LABEL_IDS
- *  - score ≥ MIN_CONFIDENCE
- *  - boxArea / frameArea ≥ MIN_BOX_AREA_RATIO
+ * 处理顺序:
+ *  1. 三个过滤条件(label ∈ PERSON_LABEL_IDS / score ≥ MIN_CONFIDENCE /
+ *     areaRatio ≥ MIN_BOX_AREA_RATIO)逐个判断。
+ *  2. NMS 合并高度重叠框(同一物理人的多个候选),保留最高分。
  *
- * spec §5.3/§5.4。收集所有命中(不 break),persons.length 即人数统计。
+ * spec §5.3/§5.4。返回的 persons.length 即真实人数统计。
  */
 export function filterPersons(
   objects: DetectedRawObject[],
@@ -74,7 +127,7 @@ export function filterPersons(
     };
     persons.push(person);
   }
-  return persons;
+  return suppressOverlapping(persons);
 }
 
 /** 状态机当前快照(供 decideTransition 读取)。 */

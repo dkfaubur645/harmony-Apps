@@ -17,11 +17,9 @@ export struct DetectionOverlay {
   build() {
     Stack() {
       ForEach(this.persons, (p: DetectedPerson, idx: number) => {
-        // 每个框只计算一次矩形坐标,通过 Builder 参数下传,避免 4×persons 次重复计算。
-        const rect = this.computeBoxRect(p);
-        if (rect) {
-          this.PersonBox(rect)
-        }
+        // ForEach 回调体内只允许 UI 组件语法,不能写 const/if 语句;
+        // 坐标计算与判空下放到 @Builder PersonBox 内部(Builder 内允许 if)。
+        this.PersonBox(this.computeBoxRect(p))
       }, (p: DetectedPerson, idx: number) => idx.toString())
     }
     .width('100%')
@@ -29,12 +27,14 @@ export struct DetectionOverlay {
     .hitTestBehavior(HitTestMode.None)
   }
 
-  @Builder PersonBox(rect: BoxRect) {
-    Stack() {}
-      .width(rect.w)
-      .height(rect.h)
-      .position({ x: rect.x, y: rect.y })
-      .border({ width: this.boxStrokeWidth, color: this.accentColor, radius: this.cornerRadius })
+  @Builder PersonBox(rect: BoxRect | null) {
+    if (rect) {
+      Stack() {}
+        .width(rect.w)
+        .height(rect.h)
+        .position({ x: rect.x, y: rect.y })
+        .border({ width: this.boxStrokeWidth, color: this.accentColor, radius: this.cornerRadius })
+    }
   }
 
   /**
