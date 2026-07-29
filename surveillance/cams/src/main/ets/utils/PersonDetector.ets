@@ -285,8 +285,18 @@ export class PersonDetector {
 
   private eventCb: ((e: PersonDetectorEvent) => void) | null = null;
 
+  // leave 事件的一次性 SEI 快照。leave 后 active=false,常规 currentSnapshot()
+  // 永远返回 null → SEI 路径收不到 leave。这里在 leave 时缓存一帧空快照,
+  // currentSnapshot() 优先消费它(返回后清零),保证 leave SEI 恰好注入一次。
+  private leaveSnapshot: DetectionSnapshot | null = null;
+
   // 首次检测标志(用于打印 label/score 对,校验 PERSON_LABEL_IDS)
   private firstDetectionLogged = false;
+
+  // readNextImage 互斥。imageArrival 高频回调,被节流的帧会走 drain,
+  // 主路径的 readNextImage 可能与 drain 的 readNextImage 并发 → 同一
+  // ImageReceiver 上未定义行为。该标志保证任意时刻仅一个在途请求。
+  private processing = false;
 
   constructor(ctx: common.Context) {
     this.ctx = ctx;
@@ -324,8 +334,17 @@ export class PersonDetector {
     };
   }
 
-  /** SEI 注入用同步快照。无人时返回 null。 */
+  /**
+   * SEI 注入用同步快照。无人时返回 null。
+   * leave 例外:leave 后 active=false,但 leaveSnapshot 缓存了一帧空快照,
+   * 首次调用消费它(返回后置 null),让 SEI 路径能注入一次 leave 事件。
+   */
   currentSnapshot(): DetectionSnapshot | null {
+    if (this.leaveSnapshot) {
+      const s = this.leaveSnapshot;
+      this.leaveSnapshot = null;
+      return s;
+    }
     if (!this.active || this.persons.length === 0) return null;
     const personsCopy: DetectedPerson[] = this.persons.map((p: DetectedPerson): DetectedPerson => {
       const b = p.bounds;
@@ -358,8 +377,23 @@ export class PersonDetector {
   /**
    * 由 CameraStreamManager.imageArrival 调用。
    * 读取并释放帧,跑检测(尊重节流),更新状态机,emit 事件。
+   *
+   * 并发保护:imageArrival 高频回调(每帧),第一帧仍在 await readNextImage 时
+   * 第二帧可能再触发一次调用,两者并发读同一 ImageReceiver 行为未定义。
+   * 用 processing 自旋锁保证任意时刻仅一个 readNextImage 在途;被挡住的回调
+   * 直接返回,ImageReceiver 缓冲满后自动丢帧形成背压,不影响功能。
    */
   async handleFrame(receiver: image.ImageReceiver): Promise<void> {
+    if (this.processing) return;          // 已有在途请求,本帧由缓冲背压丢弃
+    this.processing = true;
+    try {
+      await this.handleFrameOnce(receiver);
+    } finally {
+      this.processing = false;
+    }
+  }
+
+  private async handleFrameOnce(receiver: image.ImageReceiver): Promise<void> {
     const now = Date.now();
     if (!this.enabled || !this.detector) {
       this.drain(receiver);
@@ -456,6 +490,17 @@ export class PersonDetector {
     if (result.eventType === 'enter' || result.eventType === 'leave') {
       this.pushLog(result.eventType, persons, now);
     }
+
+    // leave:缓存一帧空快照,供 currentSnapshot() 消费注入一次 leave SEI(spec §8.4)
+    if (result.eventType === 'leave') {
+      this.leaveSnapshot = {
+        eventType: 'leave',
+        persons: [],
+        bestConfidence: 0,
+        timestamp: now,
+        frameSize: { width: this.currentFrameSize.width, height: this.currentFrameSize.height },
+      };
+    }
   }
 
   private emitLeave(now: number): void {
@@ -468,6 +513,14 @@ export class PersonDetector {
     };
     this.eventCb?.(event);
     this.pushLog('leave', [], now);
+    // 与 applyDetection 的 leave 分支一致:缓存一次 leave 快照供 SEI 注入
+    this.leaveSnapshot = {
+      eventType: 'leave',
+      persons: [],
+      bestConfidence: 0,
+      timestamp: now,
+      frameSize: { width: this.currentFrameSize.width, height: this.currentFrameSize.height },
+    };
   }
 
   private pushLog(type: DetectionEventType, persons: DetectedPerson[], now: number): void {
