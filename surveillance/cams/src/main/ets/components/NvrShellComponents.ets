@@ -240,7 +240,7 @@ export struct CameraHomeScreen {
                 onLongPress: () => this.onCameraLongPress(device),
               })
             }
-          }, (device: CameraDevice) => `${device.id}_${device.isConnected}_${device.isRecording}`)
+          }, (device: CameraDevice) => device.id)
         }
         .columnsTemplate(this.gridColumns === 1 ? '1fr' : this.gridColumns === 2 ? '1fr 1fr' : '1fr 1fr 1fr')
         .layoutWeight(1)
@@ -257,7 +257,7 @@ export struct CameraHomeScreen {
 
 @Component
 export struct CameraGridCard {
-  @Prop camera: CameraDevice = { id: '', name: '', rtspUrl: '', isRecording: false, isConnected: false };
+  @Prop @Watch('onCameraPropChange') camera: CameraDevice = { id: '', name: '', rtspUrl: '', isRecording: false, isConnected: false };
   @Prop isSelected: boolean = false;
   @Prop isPlaying: boolean = false;
   @Prop accentColor: string = '#20B486';
@@ -270,6 +270,16 @@ export struct CameraGridCard {
   @Prop outlineVariantColor: string = '#E0E2E8';
   onCardClick: () => void = () => {};
   onLongPress: () => void = () => {};
+  private static nextInstanceId: number = 0;
+  private readonly instanceId: number = CameraGridCard.nextInstanceId++;
+
+  aboutToAppear(): void {
+    console.info(`[COVER_DBG] CameraGridCard aboutToAppear inst=#${this.instanceId}, id='${this.camera.id}', name='${this.camera.name}', cover='${this.camera.coverImagePath ?? ''}'`);
+  }
+
+  aboutToDisappear(): void {
+    console.info(`[COVER_DBG] CameraGridCard aboutToDisappear inst=#${this.instanceId}, id='${this.camera.id}'`);
+  }
 
   build(): void {
     Column() {
@@ -279,6 +289,12 @@ export struct CameraGridCard {
             .width('100%')
             .height('100%')
             .objectFit(ImageFit.Cover)
+            .onComplete(() => {
+              console.info(`[COVER_DBG] CameraGridCard image complete inst=#${this.instanceId}, id='${this.camera.id}', name='${this.camera.name}', cover='${this.camera.coverImagePath}'`);
+            })
+            .onError(() => {
+              console.error(`[COVER_DBG] CameraGridCard image error inst=#${this.instanceId}, id='${this.camera.id}', name='${this.camera.name}', cover='${this.camera.coverImagePath}'`);
+            })
         } else {
           // No snapshot cover yet: show a "暂无快照" placeholder instead of a bare gradient.
           Column({ space: 8 }) {
@@ -331,6 +347,10 @@ export struct CameraGridCard {
       LongPressGesture()
         .onAction(() => this.onLongPress())
     )
+  }
+
+  private onCameraPropChange(): void {
+    console.info(`[COVER_DBG] CameraGridCard camera prop changed id='${this.camera.id}', name='${this.camera.name}', selected=${this.isSelected}, playing=${this.isPlaying}, connected=${this.camera.isConnected}, recording=${this.camera.isRecording}, cover='${this.camera.coverImagePath ?? ''}'`);
   }
 
   private getStreamBadge(): string {

@@ -119,6 +119,7 @@ struct MainPage {
   private healthCheckTimerId: number = -1;
   private abilityContext: common.Context | null = null;
   private isPageHidden: boolean = false;
+  private lastCameraCoverDebugSignature: string = '';
 
   aboutToAppear(): void {
     const context = this.getUIContext().getHostContext() as common.Context;
@@ -296,13 +297,7 @@ struct MainPage {
     this.uiState = copyUiState(this.vm.uiState);
     this.cameras = this.vm.cameras.map(cloneCameraDevice);
     this.filteredCameras = this.vm.filteredCameras.map(cloneCameraDevice);
-    const coversCount = this.cameras.filter(c => c.coverImagePath).length;
-    console.info(`MainPage syncState: cameras=${this.cameras.length}, camerasWithCover=${coversCount}`);
-    for (const c of this.cameras) {
-      if (c.coverImagePath) {
-        console.info(`MainPage syncState: camera '${c.name}' (id='${c.id}') coverImagePath='${c.coverImagePath}'`);
-      }
-    }
+    this.logCameraCoverState('syncState');
     this.snapshots = [...this.vm.snapshots];
     this.recordings = [...this.vm.recordings];
     const themeMode = this.vm.uiState.settings.appearanceThemeMode;
@@ -315,6 +310,17 @@ struct MainPage {
 
   onColorModeChange(): void {
     this.syncState();
+  }
+
+  private logCameraCoverState(reason: string): void {
+    const signature = this.cameras.map((c: CameraDevice) => `${c.id}:${c.isConnected ? '1' : '0'}:${c.isRecording ? '1' : '0'}:${c.coverImagePath ?? ''}`).join('|');
+    if (signature === this.lastCameraCoverDebugSignature) return;
+    this.lastCameraCoverDebugSignature = signature;
+    const coversCount = this.cameras.filter((c: CameraDevice) => c.coverImagePath).length;
+    console.info(`[COVER_DBG] MainPage ${reason}: cameras=${this.cameras.length}, filtered=${this.filteredCameras.length}, camerasWithCover=${coversCount}, selectedIndex=${this.uiState.selectedCameraIndex}, selectedTab=${this.uiState.selectedTab}`);
+    for (const c of this.cameras) {
+      console.info(`[COVER_DBG] MainPage camera id='${c.id}', name='${c.name}', connected=${c.isConnected}, recording=${c.isRecording}, cover='${c.coverImagePath ?? ''}'`);
+    }
   }
 
   private getSelectedCameraForGrid(): CameraDevice | null {
