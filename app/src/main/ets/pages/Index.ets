@@ -54,7 +54,8 @@ struct Index {
       items: [
         { name: 'goweb', title: 'GoWeb', desc: '网页浏览器', icon: '🌐', color: '#10B981' },
         { name: 'grsaiagi', title: 'GRS AI', desc: 'AI 图像生成', icon: '🎨', color: '#8B5CF6' },
-        { name: 'materialfiles', title: 'Material Files', desc: '沙箱文件整理器', icon: '📁', color: '#6750A4' }
+        { name: 'materialfiles', title: 'Material Files', desc: '沙箱文件整理器', icon: '📁', color: '#6750A4' },
+        { name: 'copybubble', title: 'Copy Bubble', desc: '剪贴板气泡管理器', icon: '🫧', color: '#4C5BD4' }
       ]
     }
   ];

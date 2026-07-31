@@ -1,0 +1,9 @@
+{
+  "name": "copybubble",
+  "version": "1.0.0",
+  "description": "Copy Bubble - 剪贴板气泡管理器 feature 模块",
+  "main": "",
+  "author": "razor",
+  "license": "Apache-2.0",
+  "dependencies": {}
+}

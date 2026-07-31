@@ -231,6 +231,18 @@
           ]
         }
       ]
+    },
+    {
+      "name": "copybubble",
+      "srcPath": "./tools/copybubble",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
     }
   ]
 }
