@@ -65,6 +65,35 @@ export class WebDavClient {
     return WebDavClient.joinUrl(src.baseUrl, path);
   }
 
+  /** GET 一个文件为文本（用于读取同名字幕）。失败返回空串。 */
+  static async getText(src: WebDavSource, path: string): Promise<string> {
+    const url = WebDavClient.joinUrl(src.baseUrl, path);
+    const req = http.createHttp();
+    try {
+      const headers: Record<string, string> = {};
+      const auth = WebDavClient.authHeader(src);
+      if (auth !== '') {
+        headers['Authorization'] = auth;
+      }
+      const resp = await req.request(url, {
+        method: http.RequestMethod.GET,
+        header: headers,
+        connectTimeout: 8000,
+        readTimeout: 15000,
+        expectDataType: http.HttpDataType.STRING
+      });
+      if (resp.responseCode !== 200) {
+        return '';
+      }
+      return resp.result as string;
+    } catch (e) {
+      hilog.warn(0x0001, TAG, 'GET %{public}s err: %{public}s', url, JSON.stringify(e));
+      return '';
+    } finally {
+      req.destroy();
+    }
+  }
+
   // ---------------- 内部 ----------------
 
   private static joinUrl(base: string, path: string): string {

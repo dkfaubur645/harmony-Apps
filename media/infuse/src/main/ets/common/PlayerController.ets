@@ -2,7 +2,7 @@
  * PlayerController.ets - AVPlayer 封装
  *
  * 管理 AVPlayer 状态机（idle→initialized→prepared→playing…），
- * 对 UI 暴露：prepare/play/pause/seek/speed/循环/进度回调。
+ * 对 UI 暴露：prepare/play/pause/seek/speed/音量/音轨切换/循环/进度回调。
  * 网络源（WebDAV Basic Auth）通过带 header 的 MediaSource 流式播放。
  */
 import { media } from '@kit.MediaKit';
@@ -12,6 +12,16 @@ import { VideoItem } from '../model/Models';
 
 const TAG = 'PlayerController';
 
+/** 音/视频轨道描述（来自 getTrackDescription） */
+export class TrackInfo {
+  index: number = 0;
+  /** AUDIO / VIDEO / SUBTITLE / TIMED */
+  type: string = '';
+  language: string = '';
+  /** 显示名 */
+  label: string = '';
+}
+
 export interface PlayerCallbacks {
   onStateChanged: (state: string) => void;
   onProgress: (currentMs: number, durationMs: number) => void;
@@ -19,15 +29,30 @@ export interface PlayerCallbacks {
   onError: (message: string) => void;
 }
 
+/** 缩放模式 */
+export enum ZoomMode {
+  FIT = 0,    // 自适应（保留比例，留黑边）
+  FILL = 1,   // 铺满（裁剪）
+  Z100 = 2,   // 100%
+  Z125 = 3,   // 125%
+  Z150 = 4,   // 150%
+  Z200 = 5    // 200%
+}
+
 export class PlayerController {
   private player: media.AVPlayer | null = null;
   private callbacks: PlayerCallbacks | null = null;
   private surfaceId: string = '';
+  private tracks: TrackInfo[] = [];
   durationMs: number = 0;
   currentMs: number = 0;
 
   setCallbacks(cb: PlayerCallbacks): void {
     this.callbacks = cb;
+  }
+
+  getTracks(): TrackInfo[] {
+    return this.tracks.slice();
   }
 
   /**
@@ -65,7 +90,8 @@ export class PlayerController {
           break;
         case 'prepared':
           this.durationMs = player.duration;
-          if (startAtMs > 3000 && startAtMs < this.durationMs - 5000) {
+          await this.loadTracks(player);
+          if (startAtMs > 3000 && (this.durationMs === 0 || startAtMs < this.durationMs - 5000)) {
             player.seek(startAtMs, media.SeekMode.SEEK_CLOSEST);
           }
           player.play();
@@ -96,6 +122,54 @@ export class PlayerController {
     });
   }
 
+  private async loadTracks(player: media.AVPlayer): Promise<void> {
+    try {
+      const descs = await player.getTrackDescription();
+      const out: TrackInfo[] = [];
+      for (const d of descs) {
+        const rec = d as Record<string, Object>;
+        const info = new TrackInfo();
+        info.index = (rec['track_index'] as number) ?? -1;
+        // MediaType: AUD=0 / VID=1 / SUBTITLE=2
+        const tt = (rec['track_type'] as number) ?? -1;
+        info.type = tt === 0 ? 'AUDIO' : tt === 1 ? 'VIDEO' : tt === 2 ? 'SUBTITLE' : 'OTHER';
+        info.language = (rec['language'] as string) ?? '';
+        info.label = info.language !== '' ? info.language : info.type;
+        out.push(info);
+      }
+      this.tracks = out;
+    } catch (e) {
+      hilog.warn(0x0001, TAG, 'getTrackDescription failed: %{public}s', JSON.stringify(e));
+      this.tracks = [];
+    }
+  }
+
+  /** 取所有音频轨 */
+  audioTracks(): TrackInfo[] {
+    return this.tracks.filter((t: TrackInfo) => t.type === 'AUDIO');
+  }
+
+  /** 切换音频轨；index<=0 还原默认 */
+  async selectAudio(index: number): Promise<void> {
+    if (!this.player) {
+      return;
+    }
+    try {
+      if (index <= 0) {
+        await this.player.deselectTrack(this.currentAudioIndex());
+      } else {
+        await this.player.selectTrack(index);
+      }
+    } catch (e) {
+      hilog.warn(0x0001, TAG, 'selectTrack failed: %{public}s', JSON.stringify(e));
+    }
+  }
+
+  private currentAudioIndex(): number {
+    const a = this.tracks.filter((t: TrackInfo) => t.type === 'AUDIO');
+    return a.length > 0 ? a[0].index : -1;
+  }
+
   isPlaying(): boolean {
     return this.player !== null && this.player.state === 'playing';
   }
@@ -113,6 +187,14 @@ export class PlayerController {
     }
   }
 
+  /** 软音量 0~1 */
+  setVolume(vol: number): void {
+    if (this.player) {
+      const v = Math.max(0, Math.min(1, vol));
+      this.player.setVolume(v);
+    }
+  }
+
   seek(ms: number): void {
     if (this.player) {
       const target = Math.max(0, Math.min(ms, this.durationMs));
@@ -124,13 +206,16 @@ export class PlayerController {
     if (!this.player) {
       return;
     }
-    // AVPlayer 的枚举速度档
     let mode = media.PlaybackSpeed.SPEED_FORWARD_1_00_X;
-    if (speed === 0.75) {
+    if (speed === 0.5) {
+      mode = media.PlaybackSpeed.SPEED_FORWARD_0_50_X;
+    } else if (speed === 0.75) {
       mode = media.PlaybackSpeed.SPEED_FORWARD_0_75_X;
     } else if (speed === 1.25) {
       mode = media.PlaybackSpeed.SPEED_FORWARD_1_25_X;
     } else if (speed === 1.5) {
+      mode = media.PlaybackSpeed.SPEED_FORWARD_1_50_X;
+    } else if (speed === 1.75) {
       mode = media.PlaybackSpeed.SPEED_FORWARD_1_75_X;
     } else if (speed === 2) {
       mode = media.PlaybackSpeed.SPEED_FORWARD_2_00_X;
@@ -141,6 +226,18 @@ export class PlayerController {
   setLoop(loop: boolean): void {
     if (this.player) {
       this.player.loop = loop;
+    }
+  }
+
+  /** 设置视频缩放（自适应=FIT，铺满=FIT_CROP 裁剪；数字缩放由 UI 用 transform 实现） */
+  setZoom(mode: ZoomMode): void {
+    if (!this.player) {
+      return;
+    }
+    if (mode === ZoomMode.FIT) {
+      this.player.videoScaleType = media.VideoScaleType.VIDEO_SCALE_TYPE_FIT;
+    } else {
+      this.player.videoScaleType = media.VideoScaleType.VIDEO_SCALE_TYPE_FIT_CROP;
     }
   }
 

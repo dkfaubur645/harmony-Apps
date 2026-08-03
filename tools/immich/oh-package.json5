@@ -1,0 +1,9 @@
+{
+  "name": "immich",
+  "version": "1.0.0",
+  "description": "Immich - 自托管照片库客户端",
+  "main": "",
+  "author": "razor",
+  "license": "Apache-2.0",
+  "dependencies": {}
+}

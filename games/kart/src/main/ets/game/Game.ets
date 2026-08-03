@@ -94,13 +94,22 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
 
+// ---- 碰撞参数 ----
+const PLAYER_HALF_W: number = 0.32;     // 玩家卡丁车横向半宽(路面比例)
+const CAR_HALF_W: number = 0.32;        // AI 卡丁车横向半宽
+const CAR_CONTACT_Z: number = SEG_LEN * 0.85; // z 方向接触距离(追尾判定)
+const ASIDE_Z: number = SEG_LEN * 0.5;  // 并排摩擦判定距离
+const AI_STEER_GAIN: number = 12;       // AI 避让转向增益
+const AI_OBSTACLE_EDGE: number = 0.5;   // 阻挡车偏靠一侧的阈值
+const AI_RECOVER_OFFSET: number = 0.7;  // AI 偏离中心多少开始回中
+const AI_RECOVER_RATE: number = 0.5;    // AI 回中转向速率
+const AI_MAX_OFFSET: number = 0.85;     // AI 横向上限
+
+/**
+ * 一维 AABB 重叠判定。x 为中心坐标，w 为半宽。
+ */
 function overlap(x1: number, w1: number, x2: number, w2: number): boolean {
-  const half: number = 1.0;
-  const min1: number = x1 - w1 * half;
-  const max1: number = x1 + w1 * half;
-  const min2: number = x2 - w2 * half;
-  const max2: number = x2 + w2 * half;
-  return !(max1 < min2 || min1 > max2);
+  return Math.abs(x1 - x2) <= w1 + w2;
 }
 
 export class Game {
@@ -370,19 +379,8 @@ export class Game {
       this.speed += offRoadDecel * dt;
     }
 
-    // 与 AI 碰撞
-    for (let i = 0; i < this.cars.length; i++) {
-      const car: Car = this.cars[i];
-      const carSeg: Segment = this.findSegment(car.z);
-      if (carSeg.index !== playerSegment.index) {
-        continue;
-      }
-      if (this.speed > car.speed && overlap(this.playerX, 0.32, car.offset, 0.32)) {
-        this.speed = car.speed * (car.speed / this.speed);
-        this.position = this.increase(car.z, -this.playerZ, this.trackLength);
-        break;
-      }
-    }
+    // 与 AI 碰撞：追尾/被追尾/并排摩擦
+    this.resolvePlayerCollisions(dt, dx);
 
     this.playerX = clamp(this.playerX, -2.2, 2.2);
     this.speed = clamp(this.speed, 0, this.maxSpeed);
@@ -406,70 +404,116 @@ export class Game {
     this.updateRank();
   }
 
-  private updateCars(dt: number, playerSegment: Segment): void {
+  /**
+   * 玩家与 AI 的碰撞解析。
+   * 用 z 方向接触距离(而非同一 segment)判定，避免跨边界漏检；
+   * 追尾按相对速度做柔性减速并轻微推开，并排接触施加侧向摩擦。
+   */
+  private resolvePlayerCollisions(dt: number, dx: number): void {
+    const playerZ: number = this.position + this.playerZ;
     for (let i = 0; i < this.cars.length; i++) {
       const car: Car = this.cars[i];
-      const carSeg: Segment = this.findSegment(car.z);
-      car.offset += this.steerAI(car, carSeg, playerSegment, dt);
-      car.offset = clamp(car.offset, -0.85, 0.85);
+      // 环形赛道 z 差距
+      let dz: number = car.z - playerZ;
+      if (dz > this.trackLength / 2) {
+        dz -= this.trackLength;
+      } else if (dz < -this.trackLength / 2) {
+        dz += this.trackLength;
+      }
+      const lateralHit: boolean = overlap(this.playerX, PLAYER_HALF_W, car.offset, CAR_HALF_W);
+
+      // 追尾/被追尾(纵向接触)
+      if (Math.abs(dz) < CAR_CONTACT_Z && lateralHit) {
+        if (dz > 0 && this.speed > car.speed) {
+          // 玩家追尾前车：柔性减速到略低于前车，位置贴在其后方避免重叠
+          const target: number = car.speed * 0.94;
+          this.speed = Math.min(this.speed, Math.max(target, car.speed - this.maxSpeed * 0.12));
+          this.position = this.increase(car.z, -this.playerZ - CAR_CONTACT_Z * 0.6, this.trackLength);
+          this.bounceT += 0.6;
+        } else if (dz < 0 && car.speed > this.speed) {
+          // 被 AI 追尾：玩家被轻推加速
+          this.speed = Math.max(this.speed, Math.min(car.speed, this.speed + this.maxSpeed * 0.06));
+          this.bounceT += 0.4;
+        }
+        continue;
+      }
+
+      // 并排摩擦(横向重叠且纵向接近)：把玩家推向远离 AI 一侧，轻微减速
+      if (Math.abs(dz) < ASIDE_Z && lateralHit) {
+        const push: number = this.playerX >= car.offset ? 1 : -1;
+        this.playerX += push * dx * 1.5;
+        this.speed = Math.max(this.speed - this.maxSpeed * 0.08 * dt, 0);
+      }
+    }
+  }
+
+  private updateCars(dt: number, playerSegment: Segment): void {
+    // 预计算每辆车的 segment 索引，供 steerAI 复用，避免内层循环重复 findSegment
+    const segIndices: number[] = [];
+    for (let i = 0; i < this.cars.length; i++) {
+      segIndices.push(Math.floor(this.cars[i].z / SEG_LEN) % this.segments.length);
+    }
+    for (let i = 0; i < this.cars.length; i++) {
+      const car: Car = this.cars[i];
+      car.offset += this.steerAI(car, segIndices[i], i, segIndices, playerSegment, dt);
+      car.offset = clamp(car.offset, -AI_MAX_OFFSET, AI_MAX_OFFSET);
       car.z = this.increase(car.z, dt * car.speed, this.trackLength);
       car.totalDist += dt * car.speed;
     }
   }
 
-  private steerAI(car: Car, carSeg: Segment, playerSegment: Segment, dt: number): number {
+  /**
+   * 计算避让方向：让 car 离 obstacle 远。
+   * 阻挡车若偏靠一侧(>AI_OBSTACLE_EDGE)则反向避；否则沿当前相对位置继续远离。
+   */
+  private avoidDir(carOffset: number, obstacleOffset: number): number {
+    if (obstacleOffset > AI_OBSTACLE_EDGE) {
+      return -1;
+    }
+    if (obstacleOffset < -AI_OBSTACLE_EDGE) {
+      return 1;
+    }
+    return carOffset > obstacleOffset ? 1 : -1;
+  }
+
+  private steerAI(car: Car, carSegIdx: number, carListIdx: number,
+                 segIndices: number[], playerSegment: Segment, dt: number): number {
     const lookahead: number = 20;
-    const carW: number = 0.32;
 
     // 不在玩家可见范围内则不做微操
-    const distIdx: number = (carSeg.index - playerSegment.index + this.segments.length) % this.segments.length;
+    const distIdx: number = (carSegIdx - playerSegment.index + this.segments.length) % this.segments.length;
     if (distIdx > DRAW_DIST) {
       return 0;
     }
 
     for (let i = 1; i < lookahead; i++) {
-      const seg: Segment = this.segments[(carSeg.index + i) % this.segments.length];
+      const segIdx: number = (carSegIdx + i) % this.segments.length;
       // 避让玩家
-      if (seg.index === playerSegment.index && car.speed > this.speed &&
-        overlap(this.playerX, 0.32, car.offset, carW)) {
-        let dir: number;
-        if (this.playerX > 0.5) {
-          dir = -1;
-        } else if (this.playerX < -0.5) {
-          dir = 1;
-        } else {
-          dir = (car.offset > this.playerX) ? 1 : -1;
-        }
-        return dir * (1 / i) * (car.speed - this.speed) / this.maxSpeed * dt * 12;
+      if (segIdx === playerSegment.index && car.speed > this.speed &&
+        overlap(this.playerX, PLAYER_HALF_W, car.offset, CAR_HALF_W)) {
+        const dir: number = this.avoidDir(car.offset, this.playerX);
+        return dir * (1 / i) * (car.speed - this.speed) / this.maxSpeed * dt * AI_STEER_GAIN;
       }
       // 避让其他 AI
       for (let j = 0; j < this.cars.length; j++) {
-        const other: Car = this.cars[j];
-        if (other === car) {
+        if (j === carListIdx) {
           continue;
         }
-        const otherSeg: Segment = this.findSegment(other.z);
-        if (otherSeg.index === seg.index && car.speed > other.speed &&
-          overlap(car.offset, carW, other.offset, carW)) {
-          let dir: number;
-          if (other.offset > 0.5) {
-            dir = -1;
-          } else if (other.offset < -0.5) {
-            dir = 1;
-          } else {
-            dir = (car.offset > other.offset) ? 1 : -1;
-          }
-          return dir * (1 / i) * (car.speed - other.speed) / this.maxSpeed * dt * 12;
+        const other: Car = this.cars[j];
+        if (segIndices[j] === segIdx && car.speed > other.speed &&
+          overlap(car.offset, CAR_HALF_W, other.offset, CAR_HALF_W)) {
+          const dir: number = this.avoidDir(car.offset, other.offset);
+          return dir * (1 / i) * (car.speed - other.speed) / this.maxSpeed * dt * AI_STEER_GAIN;
         }
       }
     }
 
     // 回到路中央
-    if (car.offset < -0.7) {
-      return 0.1 * dt * 5;
+    if (car.offset < -AI_RECOVER_OFFSET) {
+      return AI_RECOVER_RATE * dt;
     }
-    if (car.offset > 0.7) {
-      return -0.1 * dt * 5;
+    if (car.offset > AI_RECOVER_OFFSET) {
+      return -AI_RECOVER_RATE * dt;
     }
     return 0;
   }
