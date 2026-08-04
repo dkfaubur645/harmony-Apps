@@ -56,7 +56,8 @@ struct Index {
         { name: 'grsaiagi', title: 'GRS AI', desc: 'AI 图像生成', icon: '🎨', color: '#8B5CF6' },
         { name: 'materialfiles', title: 'Material Files', desc: '沙箱文件整理器', icon: '📁', color: '#6750A4' },
         { name: 'copybubble', title: 'Copy Bubble', desc: '剪贴板气泡管理器', icon: '🫧', color: '#4C5BD4' },
-        { name: 'immich', title: 'Immich', desc: '自托管照片库客户端', icon: '🖼️', color: '#4CB2C4' }
+        { name: 'immich', title: 'Immich', desc: '自托管照片库客户端', icon: '🖼️', color: '#4CB2C4' },
+        { name: 'deepseekquery', title: 'DeepSeek 余额', desc: 'DeepSeek API 余额查询', icon: '💰', color: '#1D9BF0' }
       ]
     }
   ];

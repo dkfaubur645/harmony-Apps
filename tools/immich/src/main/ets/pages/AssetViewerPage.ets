@@ -68,6 +68,16 @@ struct AssetViewerPage {
     return null;
   }
 
+  private isCurrentFavorite(): boolean {
+    const c = this.current();
+    return c !== null && c.isFavorite;
+  }
+
+  private isCurrentArchived(): boolean {
+    const c = this.current();
+    return c !== null && c.isArchived;
+  }
+
   private toggleBar(): void {
     this.barVisible = !this.barVisible;
   }
@@ -207,11 +217,9 @@ struct AssetViewerPage {
       Text('‹').fontSize(26).fontColor(Theme.TEXT)
         .onClick(() => router.back())
       Blank()
-      const cur = this.current();
-      const fav = cur !== null && cur.isFavorite;
-      Text(fav ? '★' : '☆')
+      Text(this.isCurrentFavorite() ? '★' : '☆')
         .fontSize(22)
-        .fontColor(fav ? Theme.FAVORITE : Theme.TEXT)
+        .fontColor(this.isCurrentFavorite() ? Theme.FAVORITE : Theme.TEXT)
         .padding({ left: 10, right: 10 })
         .onClick(() => this.toggleFavorite())
       Text('ℹ')
@@ -306,19 +314,16 @@ struct AssetViewerPage {
       a.exifInfo.dateTimeOriginal !== '' ? a.exifInfo.dateTimeOriginal : a.fileCreatedAt))
 
     // 位置
-    const loc = Formatters.locationLabel(a.exifInfo.city, a.exifInfo.state, a.exifInfo.country);
-    if (loc !== '') {
-      this.InfoRow('📍 位置', loc)
+    if (Formatters.locationLabel(a.exifInfo.city, a.exifInfo.state, a.exifInfo.country) !== '') {
+      this.InfoRow('📍 位置', Formatters.locationLabel(a.exifInfo.city, a.exifInfo.state, a.exifInfo.country))
     }
-    const coord = Formatters.coordLabel(a.exifInfo.latitude, a.exifInfo.longitude);
-    if (coord !== '') {
-      this.InfoRow('🧭 坐标', coord)
+    if (Formatters.coordLabel(a.exifInfo.latitude, a.exifInfo.longitude) !== '') {
+      this.InfoRow('🧭 坐标', Formatters.coordLabel(a.exifInfo.latitude, a.exifInfo.longitude))
     }
 
     // 相机信息
-    const camera = Formatters.cameraLabel(a.exifInfo.make, a.exifInfo.model);
-    if (camera !== '—') {
-      this.InfoRow('📷 相机', camera)
+    if (Formatters.cameraLabel(a.exifInfo.make, a.exifInfo.model) !== '—') {
+      this.InfoRow('📷 相机', Formatters.cameraLabel(a.exifInfo.make, a.exifInfo.model))
     }
     if (a.exifInfo.lensModel !== '') {
       this.InfoRow('🔍 镜头', a.exifInfo.lensModel)
@@ -362,8 +367,7 @@ struct AssetViewerPage {
       Stack()
         .width(40).height(4).borderRadius(2).backgroundColor(Theme.TEXT_TERTIARY)
         .margin({ top: 10, bottom: 14 })
-      const a = this.current();
-      this.MoreItem('📦', a !== null && a.isArchived ? '取消归档' : '归档', () => this.toggleArchive())
+      this.MoreItem('📦', this.isCurrentArchived() ? '取消归档' : '归档', () => this.toggleArchive())
       this.MoreItem('🗑', '移入回收站', () => this.trashCurrent())
       this.MoreItem('🚫', '取消', () => { this.showMore = false; })
     }
@@ -394,7 +398,7 @@ struct PhotoLoader {
   @Prop asset: AssetResponseDto;
   @State private previewUrl: string = '';
   @State private fullUrl: string = '';
-  @State private scale: number = 1;
+  @State private zoomScale: number = 1;
 
   aboutToAppear(): void {
     // 预览（PREVIEW 尺寸）
@@ -414,7 +418,7 @@ struct PhotoLoader {
   aboutToReuse(): void {
     this.previewUrl = '';
     this.fullUrl = '';
-    this.scale = 1;
+    this.zoomScale = 1;
     this.aboutToAppear();
   }
 
@@ -425,7 +429,7 @@ struct PhotoLoader {
           .width('100%')
           .height('100%')
           .objectFit(ImageFit.Contain)
-          .scale({ x: this.scale, y: this.scale })
+          .scale({ x: this.zoomScale, y: this.zoomScale })
           .draggable(false)
       } else if (this.previewUrl !== '') {
         Image(this.previewUrl)
@@ -442,12 +446,12 @@ struct PhotoLoader {
     .gesture(
       GestureGroup(GestureMode.Exclusive,
         PinchGesture()
-          .onUpdate((e: GestureEvent) => {
-            this.scale = Math.max(1, Math.min(4, e.scale));
+          .onActionUpdate((e: GestureEvent) => {
+            this.zoomScale = Math.max(1, Math.min(4, e.scale));
           }),
         TapGesture({ count: 2 })
           .onAction(() => {
-            this.scale = this.scale > 1 ? 1 : 2;
+            this.zoomScale = this.zoomScale > 1 ? 1 : 2;
           })
       )
     )

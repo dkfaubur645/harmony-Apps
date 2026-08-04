@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "module_desc", "value": "DeepSeek API balance query tool" },
+    { "name": "ability_desc", "value": "DeepSeek balance query main ability" },
+    { "name": "app_label", "value": "DeepSeek 余额查询" },
+    { "name": "reason_internet", "value": "需要网络访问DeepSeek API查询余额" }
+  ]
+}

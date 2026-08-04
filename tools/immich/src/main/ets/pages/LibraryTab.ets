@@ -153,7 +153,7 @@ export struct LibraryTab {
                     asset: asset,
                     selected: this.selected.has(asset.id),
                     selectionMode: this.selectionMode,
-                    size: ThumbnailSize.THUMBNAIL
+                    thumbSize: ThumbnailSize.THUMBNAIL
                   })
                 }
                 .width('100%').aspectRatio(1)
@@ -165,7 +165,7 @@ export struct LibraryTab {
                   this.openAsset(asset);
                 }
               })
-              .gesture(LongGesture().onAction(() => {
+              .gesture(LongPressGesture().onAction(() => {
                 if (!this.selectionMode) {
                   this.selectionMode = true;
                   this.selected = new Set([asset.id]);
@@ -223,11 +223,15 @@ export struct LibraryTab {
     this.assets = [];
     let filter: Record<string, Object> = {};
     if (this.view === 'favorites') {
-      filter = { isFavorite: true, isArchived: false };
+      filter = {};
+      filter['isFavorite'] = true;
+      filter['isArchived'] = false;
     } else if (this.view === 'archive') {
-      filter = { isArchived: true };
+      filter = {};
+      filter['isArchived'] = true;
     } else if (this.view === 'trash') {
-      filter = { isTrashed: true };
+      filter = {};
+      filter['isTrashed'] = true;
     }
     const res = await ImmichApi.getInstance().searchMetadata(filter);
     this.loading = false;

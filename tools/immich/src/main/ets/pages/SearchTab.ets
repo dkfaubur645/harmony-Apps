@@ -28,14 +28,23 @@ export struct SearchTab {
   @State private categories: ExploreCategory[] = [];
   @State private exploreLoading: boolean = true;
 
-  private readonly activities: ActivityEntry[] = [
-    { label: '最近添加', icon: '🕐', filter: {} },
-    { label: '收藏', icon: '★', filter: { isFavorite: true } },
-    { label: '视频', icon: '🎬', filter: { type: 'VIDEO' } }
-  ];
+  private activities: ActivityEntry[] = [];
 
   async aboutToAppear(): Promise<void> {
+    this.activities = this.buildActivities();
     await this.loadExplore();
+  }
+
+  private buildActivities(): ActivityEntry[] {
+    const empty: Record<string, Object> = {};
+    const fav: Record<string, Object> = {};
+    fav['isFavorite'] = true;
+    const vid: Record<string, Object> = {};
+    vid['type'] = 'VIDEO';
+    const a: ActivityEntry = { label: '最近添加', icon: '🕐', filter: empty };
+    const b: ActivityEntry = { label: '收藏', icon: '★', filter: fav };
+    const c: ActivityEntry = { label: '视频', icon: '🎬', filter: vid };
+    return [a, b, c];
   }
 
   private async loadExplore(): Promise<void> {
@@ -264,7 +273,7 @@ export struct SearchTab {
                     asset: asset,
                     selected: false,
                     selectionMode: false,
-                    size: ThumbnailSize.THUMBNAIL
+                    thumbSize: ThumbnailSize.THUMBNAIL
                   })
                 }
                 .width('100%')

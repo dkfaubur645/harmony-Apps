@@ -53,7 +53,10 @@ export struct PhotosTab {
     }
     const buckets: TimeBucket[] = res.data;
     // 先放空骨架（即时反馈）
-    const skeleton: BucketGroup[] = buckets.map((b: TimeBucket) => ({ bucket: b.timeBucket, assets: [] }));
+    const skeleton: BucketGroup[] = buckets.map((b: TimeBucket): BucketGroup => {
+      const g: BucketGroup = { bucket: b.timeBucket, assets: [] };
+      return g;
+    });
     this.groups = skeleton;
     this.loading = false;
     // 逐桶填充资产
@@ -62,7 +65,8 @@ export struct PhotosTab {
       const bucketRes = await api.getBucket(b.timeBucket, this.bucketSize);
       if (bucketRes.ok && bucketRes.data !== null) {
         const next = [...this.groups];
-        next[i] = { bucket: b.timeBucket, assets: bucketRes.data };
+        const filled: BucketGroup = { bucket: b.timeBucket, assets: bucketRes.data };
+        next[i] = filled;
         this.groups = next;
       }
     }
@@ -136,7 +140,10 @@ export struct PhotosTab {
       promptAction.showToast({ message: `已归档 ${this.selectedCount} 项` });
       // 归档后从时间线移除
       this.groups = this.groups
-        .map((g: BucketGroup) => ({ bucket: g.bucket, assets: g.assets.filter((a: AssetResponseDto) => !this.selected.has(a.id)) }))
+        .map((g: BucketGroup): BucketGroup => {
+          const ng: BucketGroup = { bucket: g.bucket, assets: g.assets.filter((a: AssetResponseDto) => !this.selected.has(a.id)) };
+          return ng;
+        })
         .filter((g: BucketGroup) => g.assets.length > 0);
       this.exitSelection();
     } else {
@@ -149,7 +156,10 @@ export struct PhotosTab {
     if (res.ok) {
       promptAction.showToast({ message: `已删除 ${this.selectedCount} 项` });
       this.groups = this.groups
-        .map((g: BucketGroup) => ({ bucket: g.bucket, assets: g.assets.filter((a: AssetResponseDto) => !this.selected.has(a.id)) }))
+        .map((g: BucketGroup): BucketGroup => {
+          const ng: BucketGroup = { bucket: g.bucket, assets: g.assets.filter((a: AssetResponseDto) => !this.selected.has(a.id)) };
+          return ng;
+        })
         .filter((g: BucketGroup) => g.assets.length > 0);
       this.exitSelection();
     } else {
@@ -159,14 +169,15 @@ export struct PhotosTab {
 
   /** 本地同步更新资产字段（乐观刷新） */
   private applyLocal(mut: (a: AssetResponseDto) => void): void {
-    this.groups = this.groups.map((g: BucketGroup) => {
+    this.groups = this.groups.map((g: BucketGroup): BucketGroup => {
       const assets = g.assets.map((a: AssetResponseDto) => {
         if (this.selected.has(a.id)) {
           mut(a);
         }
         return a;
       });
-      return { bucket: g.bucket, assets };
+      const ng: BucketGroup = { bucket: g.bucket, assets };
+      return ng;
     });
   }
 
@@ -289,7 +300,7 @@ export struct PhotosTab {
               asset: asset,
               selected: this.selected.has(asset.id),
               selectionMode: this.selectionMode,
-              size: ThumbnailSize.THUMBNAIL
+              thumbSize: ThumbnailSize.THUMBNAIL
             })
           }
           .width('100%')
@@ -303,7 +314,7 @@ export struct PhotosTab {
           }
         })
         .gesture(
-          LongGesture()
+          LongPressGesture()
             .onAction(() => {
               if (!this.selectionMode) {
                 this.enterSelection(asset.id);

@@ -12,8 +12,13 @@ const DEFAULT_TOP_VP: number = 120;  // 默认顶部位置，避开状态栏区�
 
 /**
  * 桌面悬浮气泡。
- * 需要 ohos.permission.SYSTEM_FLOAT_WINDOW（ACL 权限，需申请签名授权）。
- * 未授权时 create 会失败，调用方据此把设置项回滚成关闭状态。
+ * 需要 ohos.permission.SYSTEM_FLOAT_WINDOW（system_core 级 ACL 权限）。
+ *
+ * 当前调试签名 Profile 未包含该权限的 ACL 授权，因此 module.json5 中
+ * 暂未声明此权限。hasPermission() 会直接返回 false，show() 也会快速
+ * 失败并让调用方回滚开关。要启用悬浮窗功能，需在 AGC 申请包含
+ * SYSTEM_FLOAT_WINDOW ACL 的 .p7b Profile，并在 module.json5 的
+ * requestPermissions 中重新声明该权限。
  *
  * 窗口尺寸由页面驱动（收起 64vp、展开 300×400vp），本类负责把窗口
  * 约束在屏幕内：创建时落在右上角默认位置，展开时以气泡右上角为锚
@@ -32,7 +37,12 @@ export class BubbleWindow {
     return BubbleWindow.win !== null;
   }
 
-  /** 悬浮窗权限是否已授予。SYSTEM_FLOAT_WINDOW 是受限的 user_grant 权限。 */
+  /**
+   * 悬浮窗权限是否已授予。
+   * SYSTEM_FLOAT_WINDOW 是 system_core 级 user_grant 权限，需在 module.json5
+   * 声明且签名 Profile 包含 ACL 授权。当前调试 Profile 未含 ACL，且
+   * module.json5 未声明此权限，因此直接返回 false。
+   */
   static hasPermission(): boolean {
     try {
       const info = bundleManager.getBundleInfoForSelfSync(
@@ -41,7 +51,7 @@ export class BubbleWindow {
       return abilityAccessCtrl.createAtManager().checkAccessTokenSync(tokenId, PERM_FLOAT) ===
         abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;
     } catch (e) {
-      hilog.warn(DOMAIN, TAG, 'check permission failed');
+      hilog.warn(DOMAIN, TAG, 'check permission failed (permission not declared in module.json5 or ACL missing)');
       return false;
     }
   }
@@ -110,8 +120,8 @@ export class BubbleWindow {
     if (BubbleWindow.win !== null) {
       return true;
     }
-    // SYSTEM_FLOAT_WINDOW 是受限的 user_grant 权限，未授权时 createWindow/showWindow
-    // 不报错却被系统拦下，导致"开关亮了但气泡不出"。先拉起授权弹窗。
+    // SYSTEM_FLOAT_WINDOW 未在 module.json5 声明或 ACL 缺失时，
+    // requestPermissionsFromUser 会抛异常，requestPermission 返回 false。
     const granted: boolean = await BubbleWindow.requestPermission(context);
     if (!granted) {
       hilog.warn(DOMAIN, TAG, 'float permission denied, abort show');

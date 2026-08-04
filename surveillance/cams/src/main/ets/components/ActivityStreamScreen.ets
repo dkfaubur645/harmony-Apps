@@ -181,6 +181,18 @@ export struct ActivityStreamScreen {
   }
 
   /**
+   * 传感器帧 → 当前显示朝向的有效顺时针旋转(供 DetectionOverlay 映射检测框)。
+   * cameraOrientation 定义的是"传感器帧 → 竖屏(自然方向)显示的顺时针旋转";
+   * 全屏已强制横屏(相对竖屏旋转 90°),画面按传感器朝向直接显示,故减去 90。
+   * 方向约定与 CameraKit cameraOrientation 一致(顺时针);若真机出现对角线镜像,
+   * 反转此处 90 的正负号即可(见 BoxMapping.mapBoxToSurface 注释)。
+   */
+  private effectiveRotationCW(): number {
+    const displayRotation = this.isFullscreen ? 90 : 0;
+    return (this.cameraOrientation - displayRotation + 360) % 360;
+  }
+
+  /**
    * 竖屏预览盒的目标比例（宽/高）。取 3:4，与 4:3 相机档位在 cameraOrientation=90/270
    * 后的竖屏显示比例一致。盒本身背景为黑，若设备只能提供更宽档位也能自然 letterbox。
    */
@@ -766,6 +778,8 @@ export struct ActivityStreamScreen {
             persons: this.persons,
             detectionFrameSize: this.detectionFrameSize,
             previewSize: this.previewSize,
+            rotationCW: this.effectiveRotationCW(),
+            mirrored: this.useFrontCamera,
           })
         }
 
@@ -919,6 +933,8 @@ export struct ActivityStreamScreen {
                   persons: this.persons,
                   detectionFrameSize: this.detectionFrameSize,
                   previewSize: this.previewSize,
+                  rotationCW: this.effectiveRotationCW(),
+                  mirrored: this.useFrontCamera,
                 })
               }
 

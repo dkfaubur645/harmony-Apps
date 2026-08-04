@@ -81,8 +81,8 @@ export class ThumbnailLoader {
   private static put(key: string, url: string): void {
     if (ThumbnailLoader.cache.size >= CACHE_MAX) {
       // 删除最早一条（Map 保持插入序）
-      const firstKey = ThumbnailLoader.cache.keys().next().value;
-      if (firstKey) {
+      const firstKey: string | undefined = ThumbnailLoader.cache.keys().next().value as string | undefined;
+      if (firstKey !== undefined) {
         ThumbnailLoader.cache.delete(firstKey);
       }
     }

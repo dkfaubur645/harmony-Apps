@@ -273,8 +273,8 @@ export struct SettingsPage {
     await this.sm.put(Const.KEY_FLOAT_BUBBLE, ok);
     if (!ok) {
       promptAction.showToast({
-        message: '打不开悬浮窗，需要先授予悬浮窗权限',
-        duration: 2400
+        message: '悬浮窗功能需要系统签名授权（SYSTEM_FLOAT_WINDOW ACL），当前调试签名暂不支持',
+        duration: 3000
       });
     }
   }

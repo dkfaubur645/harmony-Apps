@@ -255,6 +255,18 @@
           ]
         }
       ]
+    },
+    {
+      "name": "deepseekquery",
+      "srcPath": "./tools/deepseekquery",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
     }
   ]
 }

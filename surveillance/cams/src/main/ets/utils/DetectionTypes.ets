@@ -50,6 +50,17 @@ export interface DetectionSnapshot {
   bestConfidence: number;
   timestamp: number;
   frameSize: FrameSize;
+  /**
+   * SEI v2:传感器帧 → 竖屏显示的顺时针旋转(0/90/180/270),即 cameraOrientation。
+   * 由 CameraStreamManager 在构建 SEI 时注入;PersonDetector 自身不知道相机朝向。
+   * 未注入时缺省 0,与 v1 行为一致。
+   */
+  rotation?: number;
+  /**
+   * SEI v2:1 = 前摄(发送端本地预览为镜像显示)。由 CameraStreamManager 注入。
+   * 未注入时缺省 false,与 v1 行为一致。
+   */
+  mirrored?: boolean;
 }
 
 /** UI 内存日志条目(去重后,仅 enter/leave 入列)。 */

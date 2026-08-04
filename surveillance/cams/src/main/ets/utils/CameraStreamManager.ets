@@ -1243,6 +1243,12 @@ export class CameraStreamManager {
   }
 
   private buildDetectionSei(snapshot: DetectionSnapshot): Uint8Array {
+    // SEI v2 坐标系元数据:box 归一化坐标基于检测帧(传感器朝向,与编码视频帧同朝向),
+    // 接收端裁头像直接乘解码帧尺寸即可;rot = 传感器帧→竖屏显示的顺时针旋转
+    // (cameraOrientation),mir = 前摄镜像标记,接收端画框/镜像显示时据此换算。
+    // 注入到快照副本上(快照一次性消费,不会污染 PersonDetector 内部状态)。
+    snapshot.rotation = this.cameraOrientation;
+    snapshot.mirrored = this.useFrontCamera;
     const nal = buildSeiPayload(snapshot);
     this.lastSeiAt = Date.now();
     return nal;

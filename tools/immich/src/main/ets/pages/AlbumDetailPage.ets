@@ -51,13 +51,15 @@ struct AlbumDetailPage {
   /** 通过 timeline/buckets?albumId=xxx 拉相册内资产 */
   private async loadAssetsByTimeline(): Promise<void> {
     const api = ImmichApi.getInstance();
-    const bucketsRes = await api.getTimeBuckets(TimeBucketSize.MONTH, { albumId: this.albumId });
+    const opts: Record<string, string> = {};
+    opts['albumId'] = this.albumId;
+    const bucketsRes = await api.getTimeBuckets(TimeBucketSize.MONTH, opts);
     if (!bucketsRes.ok || bucketsRes.data === null) {
       return;
     }
     const collected: AssetResponseDto[] = [];
     for (const b of bucketsRes.data) {
-      const bucketRes = await api.getBucket(b.timeBucket, TimeBucketSize.MONTH, { albumId: this.albumId });
+      const bucketRes = await api.getBucket(b.timeBucket, TimeBucketSize.MONTH, opts);
       if (bucketRes.ok && bucketRes.data !== null) {
         collected.push(...bucketRes.data);
       }
@@ -101,7 +103,9 @@ struct AlbumDetailPage {
     if (name === '') {
       return;
     }
-    const res = await ImmichApi.getInstance().updateAlbum(this.albumId, { albumName: name });
+    const patch: Record<string, Object> = {};
+    patch['albumName'] = name;
+    const res = await ImmichApi.getInstance().updateAlbum(this.albumId, patch);
     if (res.ok) {
       this.album.albumName = name;
       this.showRename = false;
@@ -188,13 +192,13 @@ struct AlbumDetailPage {
                       asset: asset,
                       selected: this.selected.has(asset.id),
                       selectionMode: this.selectionMode,
-                      size: ThumbnailSize.THUMBNAIL
+                      thumbSize: ThumbnailSize.THUMBNAIL
                     })
                   }
                   .width('100%').aspectRatio(1)
                 }
                 .onClick(() => this.openAsset(asset))
-                .gesture(LongGesture().onAction(() => {
+                .gesture(LongPressGesture().onAction(() => {
                   if (!this.selectionMode) {
                     this.selectionMode = true;
                     this.selected = new Set([asset.id]);

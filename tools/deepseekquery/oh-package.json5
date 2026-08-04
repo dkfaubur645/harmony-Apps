@@ -1,0 +1,10 @@
+{
+  "modelVersion": "6.1.0",
+  "name": "deepseekquery",
+  "version": "1.0.0",
+  "description": "DeepSeek API balance query tool",
+  "main": "",
+  "author": "",
+  "license": "",
+  "dependencies": {}
+}

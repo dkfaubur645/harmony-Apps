@@ -15,7 +15,7 @@ export struct AssetTile {
   @Prop asset: AssetResponseDto;
   @Prop selected: boolean = false;
   @Prop selectionMode: boolean = false;
-  size: string = ThumbnailSize.THUMBNAIL;
+  thumbSize: string = ThumbnailSize.THUMBNAIL;
   @State private thumbUrl: string = '';
 
   aboutToAppear(): void {
@@ -29,12 +29,12 @@ export struct AssetTile {
   }
 
   private loadThumb(): void {
-    const cached = ThumbnailLoader.get(this.asset.id, this.size);
+    const cached = ThumbnailLoader.get(this.asset.id, this.thumbSize);
     if (cached !== '') {
       this.thumbUrl = cached;
       return;
     }
-    ThumbnailLoader.loadImage(this.asset.id, this.size, (url: string) => {
+    ThumbnailLoader.loadImage(this.asset.id, this.thumbSize, (url: string) => {
       this.thumbUrl = url;
     });
   }

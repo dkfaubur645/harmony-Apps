@@ -92,15 +92,14 @@ export class SessionStore {
     if (!this.store) {
       return;
     }
-    const obj = {
-      serverUrl: this.session.serverUrl,
-      email: this.session.email,
-      accessToken: this.session.accessToken,
-      userId: this.session.userId,
-      name: this.session.name,
-      isAdmin: this.session.isAdmin,
-      apiKey: this.apiKey
-    };
+    const obj: Record<string, Object> = {};
+    obj['serverUrl'] = this.session.serverUrl;
+    obj['email'] = this.session.email;
+    obj['accessToken'] = this.session.accessToken;
+    obj['userId'] = this.session.userId;
+    obj['name'] = this.session.name;
+    obj['isAdmin'] = this.session.isAdmin;
+    obj['apiKey'] = this.apiKey;
     await this.store.put(KEY_SESSION, JSON.stringify(obj));
     await this.store.flush();
   }

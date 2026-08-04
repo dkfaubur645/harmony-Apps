@@ -68,7 +68,7 @@ export default function seiBytesTest(): void {
       const decoder = util.TextDecoder.create('utf-8');   // ★ verified API
       const json = decoder.decodeToString(jsonBytes);     // ★ verified API
       const obj = JSON.parse(json);
-      expect(obj.v).assertEqual(1);
+      expect(obj.v).assertEqual(2);
       expect(obj.ev).assertEqual('enter');
       expect(obj.n).assertEqual(1);
       expect(obj.best).assertEqual(0.9);
@@ -76,6 +76,30 @@ export default function seiBytesTest(): void {
       expect(obj.box[0][1]).assertEqual(0);       // 0/480
       expect(obj.box[0][2]).assertEqual(0.5);     // 320/640
       expect(obj.box[0][3]).assertEqual(1);       // 480/480
+      // v2 坐标系元数据:未注入时缺省 0(与 v1 语义兼容)
+      expect(obj.rot).assertEqual(0);
+      expect(obj.mir).assertEqual(0);
+    });
+
+    it('v2:注入 rotation/mirrored 后 SEI 携带坐标系元数据', 0, () => {
+      const snapshot = {
+        eventType: 'update' as const,
+        persons: [
+          { bounds: { left: 0, top: 0, width: 320, height: 480 }, confidence: 0.8 },
+        ],
+        bestConfidence: 0.8,
+        timestamp: 1719500000124,
+        frameSize: { width: 640, height: 480 },
+        rotation: 90,
+        mirrored: true,
+      };
+      const nal = buildSeiPayload(snapshot);
+      const decoder = util.TextDecoder.create('utf-8');
+      const obj = JSON.parse(decoder.decodeToString(nal.subarray(3 + 16, nal.length - 1)));
+      expect(obj.v).assertEqual(2);
+      expect(obj.rot).assertEqual(90);    // cameraOrientation=90(传感器→竖屏顺时针旋转)
+      expect(obj.mir).assertEqual(1);     // 前摄镜像标记
+      expect(obj.box[0][0]).assertEqual(0);
     });
 
     it('小 payload(<255)使用单字节 size,与历史编码兼容', 0, () => {
@@ -149,15 +173,16 @@ export default function seiBytesTest(): void {
   });
 }
 
-/** 计算快照经 JSON.stringify + encode 后的 userData 字节长度。 */
+/** 计算快照经 JSON.stringify + encode 后的 userData 字节长度(与 buildSeiPayload v2 结构一致)。 */
 function userDataLen(snapshot: any): number {
   const box = snapshot.persons.map((p: any): number[] => {
     const n = normalizeBox(p.bounds, snapshot.frameSize);
     return [n[0], n[1], n[2], n[3]];
   });
   const payload = {
-    v: 1, t: snapshot.timestamp, ev: snapshot.eventType,
+    v: 2, t: snapshot.timestamp, ev: snapshot.eventType,
     n: snapshot.persons.length, best: snapshot.bestConfidence, box,
+    rot: snapshot.rotation ?? 0, mir: snapshot.mirrored ? 1 : 0,
   };
   return new util.TextEncoder().encodeInto(JSON.stringify(payload)).length;
 }

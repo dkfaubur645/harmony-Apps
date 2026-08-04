@@ -163,7 +163,13 @@ export class ImmichApi {
    */
   async getTimeBuckets(size: TimeBucketSize = TimeBucketSize.MONTH,
                        opts: Record<string, string> = {}): Promise<ApiResult<TimeBucket[]>> {
-    const params = this.buildQuery({ size, ...opts });
+    const params: Record<string, string> = {};
+    params['size'] = size;
+    const optKeys = Object.keys(opts);
+    for (const k of optKeys) {
+      params[k] = opts[k];
+    }
+    const query = this.buildQuery(params);
     try {
       const resp = await this.raw(this.url('/api/timeline/buckets' + params),
         http.RequestMethod.GET, '', this.authHeaders());
@@ -184,7 +190,14 @@ export class ImmichApi {
    */
   async getBucket(timeBucket: string, size: TimeBucketSize = TimeBucketSize.MONTH,
                   opts: Record<string, string> = {}): Promise<ApiResult<AssetResponseDto[]>> {
-    const params = this.buildQuery({ size, timeBucket, ...opts });
+    const params: Record<string, string> = {};
+    params['size'] = size;
+    params['timeBucket'] = timeBucket;
+    const optKeys = Object.keys(opts);
+    for (const k of optKeys) {
+      params[k] = opts[k];
+    }
+    const query = this.buildQuery(params);
     try {
       const resp = await this.raw(this.url('/api/timeline/bucket' + params),
         http.RequestMethod.GET, '', this.authHeaders());
@@ -216,12 +229,16 @@ export class ImmichApi {
 
   /** 批量收藏 */
   async setFavorite(ids: string[], favorite: boolean): Promise<ApiResult<boolean>> {
-    return this.bulkUpdate(ids, { isFavorite: favorite });
+    const patch: Record<string, Object> = {};
+    patch['isFavorite'] = favorite;
+    return this.bulkUpdate(ids, patch);
   }
 
   /** 批量归档 */
   async setArchived(ids: string[], archived: boolean): Promise<ApiResult<boolean>> {
-    return this.bulkUpdate(ids, { isArchived: archived });
+    const patch: Record<string, Object> = {};
+    patch['isArchived'] = archived;
+    return this.bulkUpdate(ids, patch);
   }
 
   /** 批量移入回收站 */
@@ -306,7 +323,15 @@ export class ImmichApi {
    * filters: { isFavorite, isArchived, isTrashed, type, ... }
    */
   async searchMetadata(filters: Record<string, Object>): Promise<ApiResult<AssetResponseDto[]>> {
-    const body = JSON.stringify({ page: 1, size: 200, withExif: true, ...filters });
+    const bodyObj: Record<string, Object> = {};
+    bodyObj['page'] = 1;
+    bodyObj['size'] = 200;
+    bodyObj['withExif'] = true;
+    const fKeys = Object.keys(filters);
+    for (const k of fKeys) {
+      bodyObj[k] = filters[k];
+    }
+    const body = JSON.stringify(bodyObj);
     try {
       const resp = await this.raw(this.url('/api/search/metadata'), http.RequestMethod.POST,
         body, this.authHeaders());
@@ -494,8 +519,12 @@ export class ImmichApi {
                     headers: Record<string, string>): Promise<http.HttpResponse> {
     const req = http.createHttp();
     try {
-      const merged: Record<string, string> = { ...headers };
-      if (body !== '' && !('Content-Type' in merged)) {
+      const merged: Record<string, string> = {};
+      const hKeys = Object.keys(headers);
+      for (const k of hKeys) {
+        merged[k] = headers[k];
+      }
+      if (body !== '' && merged['Content-Type'] === undefined) {
         merged['Content-Type'] = 'application/json';
       }
       return await req.request(url, {
@@ -514,7 +543,13 @@ export class ImmichApi {
   private bulkUpdate(ids: string[], patch: Record<string, Object>): Promise<ApiResult<boolean>> {
     return (async (): Promise<ApiResult<boolean>> => {
       try {
-        const body = JSON.stringify({ ids, ...patch });
+        const bodyObj: Record<string, Object> = {};
+        bodyObj['ids'] = ids;
+        const pKeys = Object.keys(patch);
+        for (const k of pKeys) {
+          bodyObj[k] = patch[k];
+        }
+        const body = JSON.stringify(bodyObj);
         const resp = await this.raw(this.url('/api/assets'), http.RequestMethod.PUT,
           body, this.authHeaders());
         if (resp.responseCode === 200 || resp.responseCode === 204) {

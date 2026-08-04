@@ -36,7 +36,7 @@ interface DetectedRawObject {
   boundingBox: Rect;
 }
 
-/** buildSeiPayload 注入到 SEI NALU 的 JSON 结构(spec §8.3)。 */
+/** buildSeiPayload 注入到 SEI NALU 的 JSON 结构(spec §8.3)。v2 起新增 rot/mir 坐标系元数据。 */
 interface SeiPayloadJson {
   v: number;
   t: number;
@@ -44,6 +44,8 @@ interface SeiPayloadJson {
   n: number;
   best: number;
   box: number[][];
+  rot: number;   // v2:传感器帧→竖屏显示的顺时针旋转(0/90/180/270),即 cameraOrientation
+  mir: number;   // v2:1=前摄(发送端预览镜像显示),0=后摄
 }
 
 /** 两个检测框的交并比(IoU)。无交集返回 0。纯函数。 */
@@ -224,12 +226,17 @@ export function buildSeiPayload(snapshot: DetectionSnapshot): Uint8Array {
     return [n[0], n[1], n[2], n[3]];
   });
   const seiPayload: SeiPayloadJson = {
-    v: 1,
+    v: 2,
     t: snapshot.timestamp,
     ev: snapshot.eventType,
     n: snapshot.persons.length,
     best: snapshot.bestConfidence,    // 复用快照已算好的值,单一来源
     box,
+    // v2 坐标系元数据:box 归一化坐标基于检测帧(传感器朝向,与编码视频帧同朝向);
+    // rot/mir 描述"传感器帧→发送端竖屏预览"的变换,供接收端画框/裁剪头像时换算。
+    // 由 CameraStreamManager 注入 snapshot;缺省 0/0 保持 v1 语义兼容。
+    rot: snapshot.rotation ?? 0,
+    mir: snapshot.mirrored ? 1 : 0,
   };
   const json = JSON.stringify(seiPayload);
   // ★ verified API: encodeInto returns Uint8Array
