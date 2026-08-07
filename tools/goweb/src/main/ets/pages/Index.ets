@@ -26,6 +26,7 @@ struct Index {
   private downloadManager: DownloadManager = DownloadManager.getInstance();
 
   private quickLinks: QuickLink[] = [
+    { title: 'Avatar', url: 'https://www.razor123.site/avatar/' } as QuickLink,
     { title: '知乎', url: 'https://www.zhihu.com' } as QuickLink,
     { title: 'AIZEX', url: 'https://aizex.net/' } as QuickLink,
     { title: '掘金', url: 'https://juejin.cn/' } as QuickLink
@@ -470,11 +471,17 @@ struct Index {
           Text('\u2302')
             .fontSize(20)
             .fontColor('#333333')
+            .width(24)
+            .height(24)
+            .textAlign(TextAlign.Center)
+            .lineHeight(24)
           Text('首页')
             .fontSize(10)
             .fontColor('#666666')
             .margin({ top: 2 })
         }
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
       }
       .layoutWeight(1)
       .height(48)
@@ -486,11 +493,17 @@ struct Index {
           Text('\u2605')
             .fontSize(20)
             .fontColor('#333333')
+            .width(24)
+            .height(24)
+            .textAlign(TextAlign.Center)
+            .lineHeight(24)
           Text('收藏')
             .fontSize(10)
             .fontColor('#666666')
             .margin({ top: 2 })
         }
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
       }
       .layoutWeight(1)
       .height(48)
@@ -502,13 +515,19 @@ struct Index {
       Button({ type: ButtonType.Circle }) {
         Column() {
           Text('\u2B07')
-            .fontSize(18)
+            .fontSize(20)
             .fontColor('#333333')
+            .width(24)
+            .height(24)
+            .textAlign(TextAlign.Center)
+            .lineHeight(24)
           Text('下载')
             .fontSize(10)
             .fontColor('#666666')
             .margin({ top: 2 })
         }
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
       }
       .layoutWeight(1)
       .height(48)
@@ -522,11 +541,17 @@ struct Index {
           Text('\u21BB')
             .fontSize(20)
             .fontColor('#333333')
+            .width(24)
+            .height(24)
+            .textAlign(TextAlign.Center)
+            .lineHeight(24)
           Text('刷新')
             .fontSize(10)
             .fontColor('#666666')
             .margin({ top: 2 })
         }
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
       }
       .layoutWeight(1)
       .height(48)
