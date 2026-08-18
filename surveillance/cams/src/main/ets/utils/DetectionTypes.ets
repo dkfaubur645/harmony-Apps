@@ -43,7 +43,7 @@ export interface PersonDetectorEvent {
   frameSize: FrameSize;
 }
 
-/** SEI 注入用的同步快照。无人时调用方应跳过(由 currentSnapshot 返回 null 表达)。 */
+/** SEI 注入用的同步快照。无人时调用方应跳过(由 peekSnapshot 返回 null 表达)。 */
 export interface DetectionSnapshot {
   eventType: DetectionEventType;
   persons: DetectedPerson[];

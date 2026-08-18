@@ -1225,8 +1225,8 @@ export class CameraStreamManager {
     }
   }
 
-  /** 统一 RTSP/RTMP NALU 路由(spec §8.4)。 */
-  private routeNalu(nalu: Uint8Array, pts: number, _isKey: boolean): void {
+  /** 统一 RTSP/RTMP NALU 路由(spec §8.4)。所有 H.264 NALU(含检测 SEI)一律走这里。 */
+  private routeNalu(nalu: Uint8Array, pts: number): void {
     if (this.streamMode === 'rtmp' && this.rtmpPushManager) {
       this.rtmpPushManager.sendH264Data(nalu, pts);
     } else {
@@ -1256,31 +1256,32 @@ export class CameraStreamManager {
 
   private onEncodedFrame(frame: EncodedFrame): void {
     const data = new Uint8Array(frame.data);
-    console.info(`${TAG} onEncodedFrame: size=${data.length}, pts=${frame.pts}, isKeyFrame=${frame.isKeyFrame}, flags=${frame.flags}`);
 
-    // 检测元数据 SEI 注入(若有 pending 快照,spec §8.4)
-    const snapshot = this.personDetector.currentSnapshot();
+    // 检测元数据 SEI 注入(spec §8.4)。先 peek 判定防抖,通过后才消费一次性
+    // leave 快照 —— leave 快照若在防抖窗口内被提前取走,该事件将永久丢失。
+    const snapshot = this.personDetector.peekSnapshot();
     if (snapshot && this.shouldInjectSei(snapshot)) {
-      const sei = this.buildDetectionSei(snapshot);
-      this.routeNalu(sei, frame.pts, false);   // SEI 非关键帧
+      const toSend = this.personDetector.consumeLeaveSnapshot() ?? snapshot;
+      const sei = this.buildDetectionSei(toSend);
+      this.routeNalu(sei, frame.pts);   // SEI 非关键帧
     }
 
-    this.parseAndSendNalu(data, frame.pts, frame.isKeyFrame);
+    this.parseAndSendNalu(data, frame.pts);
   }
 
-  private parseAndSendNalu(data: Uint8Array, pts: number, isKeyFrame: boolean): void {
+  private parseAndSendNalu(data: Uint8Array, pts: number): void {
     // Detect format: Annex-B (start codes 00 00 00 01 / 00 00 01) or AVCC (4-byte length prefix)
     const isAnnexB = (data.length >= 4 && data[0] === 0 && data[1] === 0 && data[2] === 0 && data[3] === 1) ||
                      (data.length >= 3 && data[0] === 0 && data[1] === 0 && data[2] === 1);
 
     if (isAnnexB) {
-      this.parseAnnexBNalu(data, pts, isKeyFrame);
+      this.parseAnnexBNalu(data, pts);
     } else {
-      this.parseAvccNalu(data, pts, isKeyFrame);
+      this.parseAvccNalu(data, pts);
     }
   }
 
-  private parseAnnexBNalu(data: Uint8Array, pts: number, isKeyFrame: boolean): void {
+  private parseAnnexBNalu(data: Uint8Array, pts: number): void {
     let offset = 0;
     while (offset < data.length) {
       // Find start code
@@ -1304,12 +1305,7 @@ export class CameraStreamManager {
       if (end > offset) {
         const nalu = data.subarray(offset, end);
         const naluType = nalu.length > 0 ? nalu[0] & 0x1F : 0;
-        console.info(`${TAG} NALU(Annex-B): type=${naluType}, len=${nalu.length}, isKeyFrame=${isKeyFrame}`);
-        if (this.streamMode === 'rtmp' && this.rtmpPushManager) {
-          this.rtmpPushManager.sendH264Data(nalu, pts);
-        } else {
-          this.rtspServer.sendH264Data(nalu, pts);
-        }
+        this.routeNalu(nalu, pts);
         if (naluType === 7) {
           this.rtspServer.setSps(nalu);
           if (this.rtmpPushManager) this.rtmpPushManager.setSps(nalu);
@@ -1322,7 +1318,7 @@ export class CameraStreamManager {
     }
   }
 
-  private parseAvccNalu(data: Uint8Array, pts: number, isKeyFrame: boolean): void {
+  private parseAvccNalu(data: Uint8Array, pts: number): void {
     let offset = 0;
     while (offset < data.length) {
       if (offset + 4 > data.length) break;
@@ -1334,12 +1330,7 @@ export class CameraStreamManager {
 
       const nalu = data.subarray(offset, offset + naluLength);
       const naluType = nalu.length > 0 ? nalu[0] & 0x1F : 0;
-      console.info(`${TAG} NALU(AVCC): type=${naluType}, len=${naluLength}, isKeyFrame=${isKeyFrame}`);
-      if (this.streamMode === 'rtmp' && this.rtmpPushManager) {
-        this.rtmpPushManager.sendH264Data(nalu, pts);
-      } else {
-        this.rtspServer.sendH264Data(nalu, pts);
-      }
+      this.routeNalu(nalu, pts);
       if (naluType === 7) {
         this.rtspServer.setSps(nalu);
         if (this.rtmpPushManager) this.rtmpPushManager.setSps(nalu);

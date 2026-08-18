@@ -292,9 +292,10 @@ export class PersonDetector {
 
   private eventCb: ((e: PersonDetectorEvent) => void) | null = null;
 
-  // leave 事件的一次性 SEI 快照。leave 后 active=false,常规 currentSnapshot()
+  // leave 事件的一次性 SEI 快照。leave 后 active=false,常规 peekSnapshot()
   // 永远返回 null → SEI 路径收不到 leave。这里在 leave 时缓存一帧空快照,
-  // currentSnapshot() 优先消费它(返回后清零),保证 leave SEI 恰好注入一次。
+  // peekSnapshot() 会透出它,consumeLeaveSnapshot() 在确认注入时取走(清零),
+  // 保证 leave SEI 恰好注入一次且不会被防抖窗口丢弃。
   private leaveSnapshot: DetectionSnapshot | null = null;
 
   // 首次检测标志(用于打印 label/score 对,校验 PERSON_LABEL_IDS)
@@ -315,6 +316,10 @@ export class PersonDetector {
     console.info(`${TAG} setEnabled: ${enabled}`);
 
     if (enabled) {
+      // 丢弃上轮会话残留的一次性 leave 快照(否则重新开启后会注入一帧过期
+      // leave SEI),并清零节流时间戳让检测节奏立即恢复。
+      this.leaveSnapshot = null;
+      this.lastDetectAt = 0;
       await this.initDetector();
     } else {
       // 关闭:若之前 active,emit leave 让 UI/SEI 干净归位
@@ -342,16 +347,13 @@ export class PersonDetector {
   }
 
   /**
-   * SEI 注入用同步快照。无人时返回 null。
+   * SEI 注入用同步快照(窥视,不消费)。无人时返回 null。
    * leave 例外:leave 后 active=false,但 leaveSnapshot 缓存了一帧空快照,
-   * 首次调用消费它(返回后置 null),让 SEI 路径能注入一次 leave 事件。
+   * 窥视会返回它。leave 快照是一次性的,只有 consumeLeaveSnapshot() 才真正取走 ——
+   * 若 peek 后放弃注入(如防抖未到期),快照保留到下一帧重试,事件不会丢。
    */
-  currentSnapshot(): DetectionSnapshot | null {
-    if (this.leaveSnapshot) {
-      const s = this.leaveSnapshot;
-      this.leaveSnapshot = null;
-      return s;
-    }
+  peekSnapshot(): DetectionSnapshot | null {
+    if (this.leaveSnapshot) return this.leaveSnapshot;
     if (!this.active || this.persons.length === 0) return null;
     const personsCopy: DetectedPerson[] = this.persons.map((p: DetectedPerson): DetectedPerson => {
       const b = p.bounds;
@@ -367,6 +369,17 @@ export class PersonDetector {
       timestamp: this.lastSeenAt,
       frameSize: { width: this.currentFrameSize.width, height: this.currentFrameSize.height },
     };
+  }
+
+  /**
+   * 消费一次性的 leave 快照。仅当调用方确认要注入 leave SEI 时才调用;
+   * 返回 null 表示当前没有待消费的 leave(普通快照无需消费)。
+   */
+  consumeLeaveSnapshot(): DetectionSnapshot | null {
+    if (!this.leaveSnapshot) return null;
+    const s = this.leaveSnapshot;
+    this.leaveSnapshot = null;
+    return s;
   }
 
   onEvent(cb: (e: PersonDetectorEvent) => void): void {
@@ -498,7 +511,7 @@ export class PersonDetector {
       this.pushLog(result.eventType, persons, now);
     }
 
-    // leave:缓存一帧空快照,供 currentSnapshot() 消费注入一次 leave SEI(spec §8.4)
+    // leave:缓存一帧空快照,供 peekSnapshot/consumeLeaveSnapshot 注入一次 leave SEI(spec §8.4)
     if (result.eventType === 'leave') {
       this.leaveSnapshot = {
         eventType: 'leave',
