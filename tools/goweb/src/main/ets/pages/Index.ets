@@ -27,8 +27,8 @@ struct Index {
 
   private quickLinks: QuickLink[] = [
     { title: 'Avatar', url: 'https://www.razor123.site/avatar/' } as QuickLink,
-    { title: '知乎', url: 'https://www.zhihu.com' } as QuickLink,
-    { title: 'AIZEX', url: 'https://aizex.net/' } as QuickLink,
+    { title: '知乎', url: 'https://www.razor123.site/spider/zhihu/?access_token=18198be57ee17897413143bb1853c9928bac5d8e4e5c58f4d5c3c31ba51283ae' } as QuickLink,
+    { title: 'DeepSeek', url: 'https://deepseek.razor123.site/' } as QuickLink,
     { title: '掘金', url: 'https://juejin.cn/' } as QuickLink
   ];
 
