@@ -1,4 +1,22 @@
+import { FrameCallback } from '@kit.ArkUI';
 import { Game, GameState, TRACKS, TrackInfo } from '../game/Game';
+import { TouchControls } from '../game/TouchControls';
+
+/** 最小渲染间隔(ms)：90Hz 屏逐帧绘制，120Hz 屏隔帧绘制(约 60fps)，降低负载 */
+const MIN_FRAME_MS: number = 10;
+
+class LoopFrameCallback extends FrameCallback {
+  private tick: (frameTimeNs: number) => void;
+
+  constructor(tick: (frameTimeNs: number) => void) {
+    super();
+    this.tick = tick;
+  }
+
+  onFrame(frameTimeInNano: number): void {
+    this.tick(frameTimeInNano);
+  }
+}
 
 @Entry
 @Component
@@ -6,8 +24,13 @@ struct Index {
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
   private game: Game = new Game();
-  private timerId: number = -1;
+  private canvasReady: boolean = false;
+  private running: boolean = false;
+  private framePending: boolean = false;
   private lastTick: number = 0;
+  private frameCallback: LoopFrameCallback = new LoopFrameCallback((t: number): void => {
+    this.onFrame(t);
+  });
   @State uiState: number = GameState.MENU;
   @State selectedTrack: number = 0;
   @State resultRank: number = 1;
@@ -15,57 +38,106 @@ struct Index {
   @State resultBest: string = '';
 
   aboutToDisappear(): void {
-    if (this.timerId >= 0) {
-      clearInterval(this.timerId);
-      this.timerId = -1;
+    this.running = false;
+  }
+
+  onPageShow(): void {
+    if (this.canvasReady) {
+      this.startLoop();
     }
   }
 
-  private startLoop(): void {
-    this.lastTick = Date.now();
-    this.timerId = setInterval(() => {
-      const now: number = Date.now();
-      let dt: number = (now - this.lastTick) / 1000;
-      this.lastTick = now;
-      if (dt > 0.05) {
-        dt = 0.05;
-      }
-      this.game.update(dt);
-      const w: number = this.ctx.width;
-      const h: number = this.ctx.height;
-      if (w > 0 && h > 0) {
-        this.game.render(this.ctx, w, h);
-      }
-      if (this.uiState !== this.game.state) {
-        if (this.game.state === GameState.FINISHED) {
-          this.resultRank = this.game.finalRank;
-          this.resultTime = this.game.formatTime(this.game.raceTime);
-          this.resultBest = this.game.formatTime(this.game.bestLapTime);
-        }
-        this.uiState = this.game.state;
-      }
-    }, 16);
+  /** 切到后台：自动暂停比赛并停止绘制，回来时停在暂停界面 */
+  onPageHide(): void {
+    this.running = false;
+    this.game.pause();
+    this.syncUiState();
   }
 
-  @Builder
-  ControlButton(label: string, onDown: () => void, onUp: () => void) {
-    Text(label)
-      .width(76)
-      .height(76)
-      .fontSize(30)
-      .fontColor('#ffffff')
-      .fontWeight(FontWeight.Bold)
-      .textAlign(TextAlign.Center)
-      .borderRadius(38)
-      .backgroundColor('rgba(0,0,0,0.35)')
-      .border({ width: 2, color: 'rgba(255,255,255,0.5)' })
-      .onTouch((event: TouchEvent) => {
-        if (event.type === TouchType.Down) {
-          onDown();
-        } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-          onUp();
-        }
-      })
+  /**
+   * 游戏循环跟随屏幕刷新(vsync)驱动：每帧只画一次，窗口不可见时不会有帧回调。
+   * 不能用 setInterval —— 后台或渲染跟不上时绘制指令会在 Canvas 里无限堆积，
+   * 回到前台一次性回放会卡死主线程(THREAD_BLOCK_6S)。
+   */
+  private startLoop(): void {
+    if (this.running) {
+      return;
+    }
+    this.running = true;
+    this.lastTick = 0;
+    this.requestFrame();
+  }
+
+  private requestFrame(): void {
+    if (this.framePending) {
+      return;
+    }
+    this.framePending = true;
+    this.getUIContext().postFrameCallback(this.frameCallback);
+  }
+
+  private onFrame(frameTimeNs: number): void {
+    this.framePending = false;
+    if (!this.running) {
+      return;
+    }
+    const now: number = frameTimeNs / 1e6;
+    if (this.lastTick > 0 && now - this.lastTick < MIN_FRAME_MS) {
+      this.requestFrame();
+      return;
+    }
+    let dt: number = this.lastTick > 0 ? (now - this.lastTick) / 1000 : 1 / 60;
+    this.lastTick = now;
+    if (dt > 0.05) {
+      dt = 0.05;
+    }
+    this.game.update(dt);
+    const w: number = this.ctx.width;
+    const h: number = this.ctx.height;
+    if (w > 0 && h > 0) {
+      this.game.render(this.ctx, w, h);
+    }
+    this.syncUiState();
+    this.requestFrame();
+  }
+
+  private syncUiState(): void {
+    if (this.uiState !== this.game.state) {
+      if (this.game.state === GameState.FINISHED) {
+        this.resultRank = this.game.finalRank;
+        this.resultTime = this.game.formatTime(this.game.raceTime);
+        this.resultBest = this.game.formatTime(this.game.bestLapTime);
+      }
+      this.uiState = this.game.state;
+    }
+  }
+
+  /**
+   * 比赛按键画在 Canvas 上，这里把每根手指的按下/移动/抬起转交给 TouchControls 命中，
+   * 这样多指同时操作、按住滑动换键都能正确处理。
+   */
+  private handleTouch(event: TouchEvent): void {
+    const controls: TouchControls = this.game.controls;
+    if (event.type === TouchType.Cancel) {
+      controls.reset();
+      return;
+    }
+    if (event.type === TouchType.Move) {
+      for (const t of event.touches) {
+        controls.pointerMove(t.id, t.x, t.y);
+      }
+      return;
+    }
+    const changed: TouchObject[] = event.changedTouches.length > 0 ? event.changedTouches : event.touches;
+    for (const t of changed) {
+      if (t.type === TouchType.Down) {
+        controls.pointerDown(t.id, t.x, t.y);
+      } else if (t.type === TouchType.Up) {
+        controls.pointerUp(t.id, t.x, t.y);
+      } else if (t.type === TouchType.Cancel) {
+        controls.pointerCancel(t.id);
+      }
+    }
   }
 
   build() {
@@ -74,9 +146,11 @@ struct Index {
         .width('100%')
         .height('100%')
         .onReady(() => {
-          if (this.timerId < 0) {
-            this.startLoop();
-          }
+          this.canvasReady = true;
+          this.startLoop();
+        })
+        .onTouch((event: TouchEvent) => {
+          this.handleTouch(event);
         })
 
       // ---------- 主菜单 ----------
@@ -139,54 +213,7 @@ struct Index {
         .backgroundColor('rgba(10,10,30,0.35)')
       }
 
-      // ---------- 比赛触控 ----------
-      if (this.uiState === GameState.RACING || this.uiState === GameState.COUNTDOWN) {
-        // 暂停按钮
-        Text('II')
-          .width(44)
-          .height(44)
-          .fontSize(18)
-          .fontWeight(FontWeight.Bold)
-          .fontColor('#ffffff')
-          .textAlign(TextAlign.Center)
-          .borderRadius(22)
-          .backgroundColor('rgba(0,0,0,0.4)')
-          .position({ x: '92%', y: '2%' })
-          .onClick(() => {
-            this.game.pause();
-          })
-
-        // 左侧:转向
-        Row({ space: 16 }) {
-          this.ControlButton('◀', (): void => {
-            this.game.inputLeft = true;
-          }, (): void => {
-            this.game.inputLeft = false;
-          })
-          this.ControlButton('▶', (): void => {
-            this.game.inputRight = true;
-          }, (): void => {
-            this.game.inputRight = false;
-          })
-        }
-        .position({ x: 24, y: '78%' })
-
-        // 右侧:油门/刹车
-        Row({ space: 16 }) {
-          this.ControlButton('B', (): void => {
-            this.game.inputBrake = true;
-          }, (): void => {
-            this.game.inputBrake = false;
-          })
-          this.ControlButton('A', (): void => {
-            this.game.inputAccel = true;
-          }, (): void => {
-            this.game.inputAccel = false;
-          })
-        }
-        .position({ x: '100%', y: '78%' })
-        .markAnchor({ x: 192, y: 0 })
-      }
+      // 比赛中的方向键、加速/刹车、暂停键由 Game 画在 Canvas 上，触摸见 handleTouch
 
       // ---------- 暂停 ----------
       if (this.uiState === GameState.PAUSED) {

@@ -2,6 +2,8 @@
  * 3D 卡丁车 - 伪3D赛车引擎 (灵感来源于经典 J2ME 游戏 Jet Set Racing)
  * 使用分段投影法(segment projection)实现 3D 公路渲染
  */
+import { KartPainter, KartPose, WHEEL_SPIN_MAX_STEP, WHEEL_SPIN_RATE } from './KartPainter';
+import { TouchControls } from './TouchControls';
 
 export enum GameState {
   MENU = 0,
@@ -70,6 +72,24 @@ class Car {
   speed: number = 0;
   color: string = '#ff3333';
   totalDist: number = 0;
+  // 仅用于画面
+  spin: number = 0;
+  spinStep: number = 0;
+  steerVis: number = 0;
+  prevOffset: number = 0;
+}
+
+const TWO_PI: number = Math.PI * 2;
+const PLAYER_COLOR: string = '#2ecc71';
+
+/** 按车速推进车轮转角；单帧步进封顶，避免花纹倒转的频闪错觉 */
+function wheelStep(speedPct: number, dt: number): number {
+  return Math.min(WHEEL_SPIN_RATE * speedPct * dt, WHEEL_SPIN_MAX_STEP);
+}
+
+/** 一阶平滑：k = dt * 速率 */
+function approach(cur: number, target: number, k: number): number {
+  return cur + (target - cur) * Math.min(1, k);
 }
 
 const SEG_LEN: number = 200;
@@ -139,13 +159,26 @@ export class Game {
   bestLapTime: number = 0;
   countdown: number = 0;
 
-  // 输入
+  // 输入(由 controls 每帧同步)
   inputLeft: boolean = false;
   inputRight: boolean = false;
   inputAccel: boolean = false;
   inputBrake: boolean = false;
+  readonly controls: TouchControls = new TouchControls();
 
   private bounceT: number = 0;
+
+  // 车辆画面状态
+  private painter: KartPainter = new KartPainter();
+  private pose: KartPose = new KartPose();
+  private aiPose: KartPose = new KartPose();
+  private kartSpin: number = 0;
+  private kartSpinStep: number = 0;
+  private steerVis: number = 0;
+  private throttleVis: number = 0;
+  private brakeVis: number = 0;
+  private pitchVis: number = 0;
+  private animT: number = 0;
 
   constructor() {
     this.buildTrack(0);
@@ -189,6 +222,7 @@ export class Game {
     this.trackId = id;
     this.track = TRACKS[id];
     this.segments = [];
+    this.painter.setEnvironment(this.track.skyBottom);
 
     if (id === 0) {
       // 翡翠环道:平缓
@@ -268,10 +302,11 @@ export class Game {
     this.bestLapTime = 0;
     this.rank = this.track.aiCount + 1;
     this.countdown = 3.5;
-    this.inputLeft = false;
-    this.inputRight = false;
-    this.inputAccel = false;
-    this.inputBrake = false;
+    this.releaseInputs();
+    this.steerVis = 0;
+    this.throttleVis = 0;
+    this.brakeVis = 0;
+    this.pitchVis = 0;
 
     // 初始化 AI:在玩家前方排成发车阵型
     this.cars = [];
@@ -282,6 +317,8 @@ export class Game {
       c.speed = this.maxSpeed * (0.62 + 0.05 * i / this.track.aiCount + Math.random() * 0.08);
       c.color = CAR_COLORS[i % CAR_COLORS.length];
       c.totalDist = c.z;
+      c.prevOffset = c.offset;
+      c.spin = i * 0.7;
       this.cars.push(c);
     }
 
@@ -291,6 +328,7 @@ export class Game {
   pause(): void {
     if (this.state === GameState.RACING) {
       this.state = GameState.PAUSED;
+      this.releaseInputs();
     }
   }
 
@@ -303,6 +341,15 @@ export class Game {
   quitToMenu(): void {
     this.state = GameState.MENU;
     this.speed = 0;
+    this.releaseInputs();
+  }
+
+  private releaseInputs(): void {
+    this.controls.reset();
+    this.inputLeft = false;
+    this.inputRight = false;
+    this.inputAccel = false;
+    this.inputBrake = false;
   }
 
   // ---------------- 逻辑更新 ----------------
@@ -326,7 +373,58 @@ export class Game {
     return r;
   }
 
+  /** 把触控状态同步为输入；处理暂停键。返回 true 表示本帧已进入暂停 */
+  private syncControls(dt: number): boolean {
+    const c: TouchControls = this.controls;
+    c.update(dt);
+    this.inputLeft = c.left;
+    this.inputRight = c.right;
+    this.inputAccel = c.accel;
+    this.inputBrake = c.brake;
+    if (c.pauseRequested) {
+      c.pauseRequested = false;
+      const wasRacing: boolean = this.state === GameState.RACING;
+      this.pause();
+      return wasRacing;
+    }
+    return false;
+  }
+
+  /** 车轮滚动、转向回正、油门/刹车灯渐变等纯画面状态 */
+  private animateKarts(dt: number): void {
+    const sp: number = this.speed / this.maxSpeed;
+    this.animT += dt;
+    this.kartSpinStep = wheelStep(sp, dt);
+    this.kartSpin = (this.kartSpin + this.kartSpinStep) % TWO_PI;
+    const steerTarget: number = (this.inputRight ? 1 : 0) - (this.inputLeft ? 1 : 0);
+    this.steerVis = approach(this.steerVis, steerTarget, dt * 9);
+    this.throttleVis = approach(this.throttleVis, this.inputAccel && !this.inputBrake ? 1 : 0, dt * 10);
+    this.brakeVis = approach(this.brakeVis, this.inputBrake ? 1 : 0, dt * 16);
+    let pitchTarget: number = 0;
+    if (this.inputBrake && sp > 0.05) {
+      pitchTarget = -1;
+    } else if (this.inputAccel && sp < 0.9) {
+      pitchTarget = 1;
+    }
+    this.pitchVis = approach(this.pitchVis, pitchTarget, dt * 5);
+
+    for (let i = 0; i < this.cars.length; i++) {
+      const car: Car = this.cars[i];
+      car.spinStep = wheelStep(car.speed / this.maxSpeed, dt);
+      car.spin = (car.spin + car.spinStep) % TWO_PI;
+      const lateral: number = dt > 0 ? (car.offset - car.prevOffset) / dt : 0;
+      car.steerVis = approach(car.steerVis, clamp(lateral * 1.6, -1, 1), dt * 6);
+      car.prevOffset = car.offset;
+    }
+  }
+
   update(dt: number): void {
+    if (this.state === GameState.RACING || this.state === GameState.COUNTDOWN) {
+      if (this.syncControls(dt)) {
+        return;
+      }
+      this.animateKarts(dt);
+    }
     if (this.state === GameState.COUNTDOWN) {
       this.countdown -= dt;
       if (this.countdown <= 0.5) {
@@ -396,6 +494,7 @@ export class Game {
       if (this.lap > this.track.laps) {
         this.finalRank = this.rank;
         this.state = GameState.FINISHED;
+        this.releaseInputs();
         return;
       }
     }
@@ -643,27 +742,23 @@ export class Game {
         const cx: number = seg.sx1 + (seg.sx2 - seg.sx1) * pct + (seg.sw1 + (seg.sw2 - seg.sw1) * pct) * car.offset;
         const cy: number = seg.sy1 + (seg.sy2 - seg.sy1) * pct;
         const cw: number = (seg.sw1 + (seg.sw2 - seg.sw1) * pct) * 0.30;
-        this.drawKart(ctx, cx, cy, cw, car.color, 0, seg.clipY, w);
+        this.drawAiKart(ctx, car, cx, cy, cw, seg.clipY, w);
       }
     }
 
     // ------- 玩家卡丁车 -------
     if (this.state !== GameState.MENU) {
-      const bounce: number = Math.sin(this.bounceT * 3) * (this.speed / this.maxSpeed) * h * 0.004;
-      let steer: number = 0;
-      if (this.inputLeft) {
-        steer = -1;
-      } else if (this.inputRight) {
-        steer = 1;
-      }
-      const kartW: number = w * 0.10;
-      this.drawKart(ctx, w / 2, h * 0.94 + bounce, kartW, '#2ecc71', steer, h, w);
+      this.drawPlayerKart(ctx, w, h);
     }
 
     // ------- HUD -------
+    this.controls.layout(w, h);
     if (this.state === GameState.RACING || this.state === GameState.COUNTDOWN ||
       this.state === GameState.PAUSED) {
       this.drawHUD(ctx, w, h);
+    }
+    if (this.state === GameState.RACING || this.state === GameState.COUNTDOWN) {
+      this.controls.draw(ctx, w, h, this.speed / this.maxSpeed);
     }
     if (this.state === GameState.COUNTDOWN) {
       const num: number = Math.ceil(this.countdown - 0.5);
@@ -673,7 +768,7 @@ export class Game {
       ctx.arc(w / 2, h * 0.35, h * 0.12, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = num > 0 ? '#ffd700' : '#2ecc71';
-      ctx.font = `bold ${Math.round(h * 0.14)}px sans-serif`;
+      ctx.font = `bold ${Math.round(h * 0.14)}vp sans-serif`;
       ctx.fillText(num > 0 ? String(num) : 'GO!', w / 2, h * 0.4);
       ctx.textAlign = 'left';
     }
@@ -795,218 +890,46 @@ export class Game {
     ctx.restore();
   }
 
-  private drawKart(ctx: CanvasRenderingContext2D, x: number, y: number, halfW: number,
-                   color: string, steer: number, clipY: number, screenW: number): void {
-    if (halfW < 1.5) {
-      return;
-    }
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(-10000, -10000, 20000 + screenW, 10000 + clipY);
-    ctx.clip();
-
-    const s: number = halfW / 50;
-    ctx.translate(x, y);
-    ctx.lineJoin = 'round';
-
-    // ---- 椭圆软阴影 ----
-    ctx.fillStyle = 'rgba(0,0,0,0.28)';
-    ctx.beginPath();
-    ctx.ellipse(0, 4 * s, 58 * s, 12 * s, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // ---- 后轮(带轮毂) ----
-    this.drawWheel(ctx, -48 * s, -14 * s, 18 * s, 30 * s, 0);
-    this.drawWheel(ctx, 48 * s, -14 * s, 18 * s, 30 * s, 0);
-
-    // ---- 底盘暗色 ----
-    ctx.fillStyle = '#1a1a22';
-    ctx.beginPath();
-    ctx.moveTo(-42 * s, -4 * s);
-    ctx.lineTo(-30 * s, -12 * s);
-    ctx.lineTo(30 * s, -12 * s);
-    ctx.lineTo(42 * s, -4 * s);
-    ctx.lineTo(38 * s, 2 * s);
-    ctx.lineTo(-38 * s, 2 * s);
-    ctx.closePath();
-    ctx.fill();
-
-    // ---- 主车身(渐变) ----
-    const bodyGrad = ctx.createLinearGradient(0, -40 * s, 0, -4 * s);
-    bodyGrad.addColorStop(0, this.lightenColor(color, 0.35));
-    bodyGrad.addColorStop(0.5, color);
-    bodyGrad.addColorStop(1, this.darkenColor(color, 0.3));
-    ctx.fillStyle = bodyGrad;
-    ctx.beginPath();
-    ctx.moveTo(-42 * s, -6 * s);
-    ctx.lineTo(-34 * s, -18 * s);
-    ctx.lineTo(-28 * s, -30 * s);
-    ctx.lineTo(28 * s, -30 * s);
-    ctx.lineTo(34 * s, -18 * s);
-    ctx.lineTo(42 * s, -6 * s);
-    ctx.lineTo(38 * s, 0 * s);
-    ctx.lineTo(-38 * s, 0 * s);
-    ctx.closePath();
-    ctx.fill();
-
-    // 车身高光带
-    ctx.fillStyle = 'rgba(255,255,255,0.18)';
-    ctx.beginPath();
-    ctx.moveTo(-36 * s, -16 * s);
-    ctx.lineTo(-30 * s, -28 * s);
-    ctx.lineTo(-26 * s, -28 * s);
-    ctx.lineTo(-32 * s, -14 * s);
-    ctx.closePath();
-    ctx.fill();
-
-    // ---- 前鼻锥 ----
-    const noseGrad = ctx.createLinearGradient(0, -30 * s, 0, -12 * s);
-    noseGrad.addColorStop(0, this.lightenColor(color, 0.2));
-    noseGrad.addColorStop(1, this.darkenColor(color, 0.15));
-    ctx.fillStyle = noseGrad;
-    ctx.beginPath();
-    ctx.moveTo(-22 * s, -28 * s);
-    ctx.lineTo(-14 * s, -42 * s);
-    ctx.lineTo(14 * s, -42 * s);
-    ctx.lineTo(22 * s, -28 * s);
-    ctx.closePath();
-    ctx.fill();
-
-    // 鼻锥高光
-    ctx.fillStyle = 'rgba(255,255,255,0.22)';
-    ctx.beginPath();
-    ctx.moveTo(-18 * s, -30 * s);
-    ctx.lineTo(-12 * s, -40 * s);
-    ctx.lineTo(-8 * s, -40 * s);
-    ctx.lineTo(-14 * s, -28 * s);
-    ctx.closePath();
-    ctx.fill();
-
-    // 前编号牌
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.roundRect(-10 * s, -38 * s, 20 * s, 8 * s, 2 * s);
-    ctx.fill();
-
-    // ---- 尾翼 ----
-    // 支柱
-    ctx.fillStyle = '#2a2a2e';
-    ctx.fillRect(-4 * s, -44 * s, 8 * s, 14 * s);
-    ctx.fillRect(-28 * s, -42 * s, 5 * s, 12 * s);
-    ctx.fillRect(23 * s, -42 * s, 5 * s, 12 * s);
-    // 翼板
-    const wingGrad = ctx.createLinearGradient(0, -48 * s, 0, -42 * s);
-    wingGrad.addColorStop(0, '#3a3a42');
-    wingGrad.addColorStop(1, '#1a1a1e');
-    ctx.fillStyle = wingGrad;
-    ctx.beginPath();
-    ctx.roundRect(-36 * s, -48 * s, 72 * s, 7 * s, 3 * s);
-    ctx.fill();
-    // 翼板端板
-    ctx.fillStyle = '#222226';
-    ctx.fillRect(-38 * s, -48 * s, 4 * s, 10 * s);
-    ctx.fillRect(34 * s, -48 * s, 4 * s, 10 * s);
-
-    // ---- 侧边进气口 ----
-    ctx.fillStyle = this.darkenColor(color, 0.35);
-    ctx.beginPath();
-    ctx.roundRect(-40 * s, -22 * s, 10 * s, 14 * s, 3 * s);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.roundRect(30 * s, -22 * s, 10 * s, 14 * s, 3 * s);
-    ctx.fill();
-
-    // ---- 前轮(带转向) ----
-    ctx.save();
-    ctx.translate(-30 * s, -18 * s);
-    ctx.rotate(steer * 0.32);
-    this.drawWheel(ctx, 0, 0, 14 * s, 24 * s, 1);
-    ctx.restore();
-    ctx.save();
-    ctx.translate(30 * s, -18 * s);
-    ctx.rotate(steer * 0.32);
-    this.drawWheel(ctx, 0, 0, 14 * s, 24 * s, 1);
-    ctx.restore();
-
-    // ---- 车手 ----
-    // 身体/肩部
-    ctx.fillStyle = '#2a2a2e';
-    ctx.beginPath();
-    ctx.ellipse(0, -34 * s, 16 * s, 10 * s, 0, 0, Math.PI * 2);
-    ctx.fill();
-    // 头盔上半(亮色)
-    const helmetGrad = ctx.createRadialGradient(-4 * s, -46 * s, 2 * s, 0, -42 * s, 16 * s);
-    helmetGrad.addColorStop(0, this.lightenColor(color, 0.5));
-    helmetGrad.addColorStop(0.6, color);
-    helmetGrad.addColorStop(1, this.darkenColor(color, 0.25));
-    ctx.fillStyle = helmetGrad;
-    ctx.beginPath();
-    ctx.arc(0, -42 * s, 13 * s, Math.PI * 1.05, Math.PI * 1.95, false);
-    ctx.lineTo(12 * s, -36 * s);
-    ctx.lineTo(-12 * s, -36 * s);
-    ctx.closePath();
-    ctx.fill();
-    // 头盔顶部条纹
-    ctx.fillStyle = 'rgba(255,255,255,0.3)';
-    ctx.beginPath();
-    ctx.moveTo(0, -55 * s);
-    ctx.lineTo(-3 * s, -42 * s);
-    ctx.lineTo(3 * s, -42 * s);
-    ctx.closePath();
-    ctx.fill();
-    // 护目镜
-    ctx.fillStyle = '#1a1a2a';
-    ctx.beginPath();
-    ctx.roundRect(-10 * s, -42 * s, 20 * s, 7 * s, 3 * s);
-    ctx.fill();
-    // 护目镜反光
-    ctx.fillStyle = 'rgba(100,180,255,0.5)';
-    ctx.beginPath();
-    ctx.roundRect(-8 * s, -41 * s, 7 * s, 3 * s, 1.5 * s);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(100,180,255,0.25)';
-    ctx.beginPath();
-    ctx.roundRect(2 * s, -41 * s, 5 * s, 3 * s, 1.5 * s);
-    ctx.fill();
-
-    ctx.restore();
+  private drawAiKart(ctx: CanvasRenderingContext2D, car: Car, cx: number, cy: number, cw: number,
+                     clipY: number, w: number): void {
+    const p: KartPose = this.aiPose;
+    // 越近俯角越大(能看到更多车顶)；偏离画面中心越远，越能看到朝向镜头一侧的车身
+    const near: number = clamp(cw / (w * 0.15), 0, 1);
+    p.viewPitch = 0.1 + 0.2 * Math.sqrt(near);
+    p.spin = car.spin;
+    p.spinStep = car.spinStep;
+    p.steer = car.steerVis * 0.35;
+    p.yaw = clamp((w / 2 - cx) / (w / 2), -1, 1) * 0.3 + car.steerVis * 0.05;
+    p.roll = car.steerVis * 0.03;
+    p.pitch = 0;
+    p.bodyDY = 0;
+    p.brake = 0;
+    p.throttle = 0;
+    p.lean = car.steerVis;
+    this.painter.draw(ctx, cx, cy, cw, car.color, false, p, clipY, w);
   }
 
-  private drawWheel(ctx: CanvasRenderingContext2D, cx: number, cy: number,
-                    w: number, h: number, detail: number): void {
-    const s: number = w / 14;
-    // 轮胎
-    ctx.fillStyle = '#15151a';
-    ctx.beginPath();
-    ctx.roundRect(cx - w / 2, cy - h / 2, w, h, w * 0.3);
-    ctx.fill();
-    // 轮胎内侧高光
-    ctx.fillStyle = '#2a2a30';
-    ctx.beginPath();
-    ctx.roundRect(cx - w / 2 + 2 * s, cy - h / 2 + 2 * s, w - 4 * s, h - 4 * s, w * 0.25);
-    ctx.fill();
-    if (detail > 0 && w > 8) {
-      // 轮毂
-      ctx.fillStyle = '#888890';
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, w * 0.28, h * 0.28, 0, 0, Math.PI * 2);
-      ctx.fill();
-      // 轮毂中心
-      ctx.fillStyle = '#444448';
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, w * 0.12, h * 0.12, 0, 0, Math.PI * 2);
-      ctx.fill();
-      // 辐条
-      ctx.strokeStyle = '#aaaab0';
-      ctx.lineWidth = 1.5 * s;
-      ctx.beginPath();
-      for (let i = 0; i < 5; i++) {
-        const a: number = (i / 5) * Math.PI * 2;
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(cx + Math.cos(a) * w * 0.26, cy + Math.sin(a) * h * 0.26);
-      }
-      ctx.stroke();
-    }
+  private drawPlayerKart(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    const sp: number = this.speed / this.maxSpeed;
+    const bounce: number = Math.sin(this.bounceT * 3) * sp * h * 0.004;
+    const offRoad: boolean = Math.abs(this.playerX) > 1 && sp > 0.05;
+    const t: number = this.animT;
+    const p: KartPose = this.pose;
+    p.viewPitch = 0.31;
+    p.spin = this.kartSpin;
+    p.spinStep = this.kartSpinStep;
+    p.steer = this.steerVis * 0.42;
+    p.yaw = this.steerVis * 0.06;
+    p.roll = this.steerVis * (0.015 + 0.04 * sp);
+    p.pitch = this.pitchVis;
+    // 发动机怠速抖动 + 冲出路面时的颠簸(只作用于车身，车轮贴地)
+    p.bodyDY = Math.sin(t * 47) * (0.25 + 0.35 * this.throttleVis) +
+      (offRoad ? Math.sin(t * 31) * Math.sin(t * 17) * 2.2 * sp : 0);
+    p.brake = this.brakeVis;
+    p.throttle = this.throttleVis;
+    p.flicker = 0.5 + 0.5 * Math.sin(t * 61) * Math.sin(t * 23);
+    p.lean = this.steerVis;
+    this.painter.draw(ctx, w / 2, h * 0.94 + bounce, w * 0.10, PLAYER_COLOR, true, p, h, w);
   }
 
   private lightenColor(hex: string, amount: number): string {
@@ -1030,8 +953,9 @@ export class Game {
   }
 
   private drawHUD(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    // 画布坐标是 vp，而 font 里的 px 是物理像素，所以字号统一用 vp
     const fs: number = Math.round(h * 0.042);
-    ctx.font = `bold ${fs}px sans-serif`;
+    ctx.font = `bold ${fs}vp sans-serif`;
 
     // 顶部信息条
     ctx.fillStyle = 'rgba(0,0,0,0.4)';
@@ -1048,23 +972,24 @@ export class Game {
     ctx.fillStyle = '#ffd700';
     ctx.fillText(`第 ${this.rank} 名`, w * 0.86, fs * 1.25);
 
-    // 速度
+    // 速度(放在右上角暂停键下方)
     ctx.textAlign = 'right';
     ctx.fillStyle = '#ffffff';
     const kmh: number = Math.round(this.speed / this.maxSpeed * 180);
-    ctx.font = `bold ${Math.round(h * 0.06)}px sans-serif`;
-    ctx.fillText(`${kmh}`, w * 0.97, h * 0.12);
-    ctx.font = `${Math.round(h * 0.028)}px sans-serif`;
-    ctx.fillText('km/h', w * 0.97, h * 0.155);
+    const speedY: number = Math.max(h * 0.12, this.controls.pauseBottom() + h * 0.07);
+    ctx.font = `bold ${Math.round(h * 0.06)}vp sans-serif`;
+    ctx.fillText(`${kmh}`, w * 0.97, speedY);
+    ctx.font = `${Math.round(h * 0.03)}vp sans-serif`;
+    ctx.fillText('km/h', w * 0.97, speedY + h * 0.04);
 
     // 上一圈 / 最快圈
     if (this.lastLapTime > 0) {
       ctx.textAlign = 'left';
-      ctx.font = `${Math.round(h * 0.028)}px sans-serif`;
+      ctx.font = `${Math.round(h * 0.033)}vp sans-serif`;
       ctx.fillStyle = '#cccccc';
-      ctx.fillText(`上圈 ${this.formatTime(this.lastLapTime)}`, w * 0.02, fs * 1.8 + h * 0.04);
+      ctx.fillText(`上圈 ${this.formatTime(this.lastLapTime)}`, w * 0.02, fs * 1.8 + h * 0.045);
       ctx.fillStyle = '#7CFC00';
-      ctx.fillText(`最快 ${this.formatTime(this.bestLapTime)}`, w * 0.02, fs * 1.8 + h * 0.075);
+      ctx.fillText(`最快 ${this.formatTime(this.bestLapTime)}`, w * 0.02, fs * 1.8 + h * 0.09);
     }
     ctx.textAlign = 'left';
   }
